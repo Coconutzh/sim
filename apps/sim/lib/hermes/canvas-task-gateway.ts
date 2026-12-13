@@ -570,13 +570,23 @@ function mergeContentFields(params: {
   }
 
   if (params.kind === 'text') {
-    const html = contentString('textHtml', 'contentHtml', 'html') ||
-      stringValue(direct('contentHtml')) || stringValue(direct('textHtml')) || stringValue(direct('html'))
-    const text = contentString('text', 'body', 'value', 'content') || stringValue(direct('text')) ||
-      stringValue(direct('body')) || stringValue(direct('content'))
-    if (!html && !text && Object.keys(content).some((key) =>
-      !['prompt', 'aiPrompt', 'aiModel'].includes(key) && content[key] != null
-    )) {
+    const html =
+      contentString('textHtml', 'contentHtml', 'html') ||
+      stringValue(direct('contentHtml')) ||
+      stringValue(direct('textHtml')) ||
+      stringValue(direct('html'))
+    const text =
+      contentString('text', 'body', 'value', 'content') ||
+      stringValue(direct('text')) ||
+      stringValue(direct('body')) ||
+      stringValue(direct('content'))
+    if (
+      !html &&
+      !text &&
+      Object.keys(content).some(
+        (key) => !['prompt', 'aiPrompt', 'aiModel'].includes(key) && content[key] != null
+      )
+    ) {
       throw new Error('Text content was not recognized. Use content.text or content.textHtml.')
     }
     if (html) output.contentHtml = html
@@ -703,13 +713,9 @@ function compileCreateNodeOperations(params: {
       content: node.content,
       fields: node.fields,
     })
-    if (
-      node.kind === 'image' &&
-      generatedClientNodeIds.has(clientNodeId) &&
-      taskHasImageGenerationReference(params.task) &&
-      fields.aiModel === undefined
-    ) {
-      fields.aiModel = 'gemini-3.1-flash-image-preview'
+    if (node.kind === 'image' && generatedClientNodeIds.has(clientNodeId)) {
+      const model = imageGenerationModel(params.task)
+      if (model) fields.aiModel = model
     }
     return {
       type: 'create_node',
@@ -734,7 +740,9 @@ function compileUpdateOperations(params: {
       ? resolveNodeRef({ ref: update.target, selectedNodeIds: params.selectedNodeIds })
       : (update.nodeId ?? update.clientId)
     if (!nodeId) throw new Error('Update requires a target node')
-    const kind = update.kindHint ?? lookupNodeKind(params.snapshot, nodeId) ??
+    const kind =
+      update.kindHint ??
+      lookupNodeKind(params.snapshot, nodeId) ??
       params.task.nodes.find((node, index) => getTaskNodeClientId(node, index) === nodeId)?.kind
     if (!kind) throw new Error(`Unknown update target: ${nodeId}`)
     const fields = mergeContentFields({
@@ -1076,13 +1084,41 @@ function outputTypeToNodeKind(
   return null
 }
 
-function taskHasImageGenerationReference(task: HermesCanvasTaskPayload): boolean {
-  return (task.generation?.references ?? []).some(
-    (reference) =>
-      reference.type === 'image' ||
-      (reference.type !== 'node_output' && resourceMediaType(reference).startsWith('image/')) ||
-      reference.type === 'node_output'
+/** A reference supplies input, never a change to the target's billable model. */
+function imageGenerationModel(task: HermesCanvasTaskPayload): string {
+  const params = task.generation?.params
+  return (
+    stringValue(params?.aiModel) ||
+    stringValue(params?.model) ||
+    stringValue(task.content?.aiModel) ||
+    stringValue(task.fields?.aiModel)
   )
+}
+
+function withRequestedImageModel(task: HermesCanvasTaskPayload, message: string) {
+  const generation = task.generation
+  if (!generation || (generation.outputType ?? task.outputType) !== 'image') return task
+
+  // Only infer a single affirmative choice. A poster prompt can also mention
+  // other versions or models without asking us to use them for generation.
+  const choices = message.match(/(?:即梦|jimeng)[ -]?\d+\.\d+/gi)
+  if (choices?.length !== 1) return task
+  const request = message.match(
+    /(?:^|[\s，。,:：]|请|直接)(?:(?:使用|选用|改用|采用|用|use)\s*)(?:即梦|jimeng)[ -]?(4\.[05])(?![\d.])/i
+  )
+  if (
+    !request ||
+    /(?:不要|别|禁止|不用|do not|don't)\s*(?:再|直接)?\s*(?:用|使用|use)?\s*(?:即梦|jimeng)/i.test(
+      message
+    )
+  )
+    return task
+  const aiModel = `jimeng-${request[1]}`
+  const model = imageGenerationModel(task)
+  if (model && model !== aiModel) {
+    throw new Error(`Requested ${aiModel} conflicts with the image generation model`)
+  }
+  return { ...task, generation: { ...generation, params: { ...generation.params, aiModel } } }
 }
 
 function compileGenerationPromptUpdateOperations(params: {
@@ -1092,7 +1128,6 @@ function compileGenerationPromptUpdateOperations(params: {
 }): LocalCanvasPatchOperation[] {
   const prompt =
     stringValue(params.task.generation?.prompt) || stringValue(params.task.content?.prompt)
-  if (!prompt) return []
   const outputKind = outputTypeToNodeKind(
     params.task.generation?.outputType ?? params.task.outputType
   )
@@ -1107,18 +1142,15 @@ function compileGenerationPromptUpdateOperations(params: {
         : resolveNodeRef({ ref: target, selectedNodeIds: params.selectedNodeIds })
     const kind = outputKind ?? lookupNodeKind(params.snapshot, nodeId)
     if (!kind) return []
-    const generationParams = {
-      ...(params.task.generation?.params ?? {}),
-      ...(kind === 'image' &&
-      taskHasImageGenerationReference(params.task) &&
-      params.task.generation?.params?.aiModel === undefined
-        ? { aiModel: 'gemini-3.1-flash-image-preview' }
-        : {}),
-    }
+    const model = kind === 'image' ? imageGenerationModel(params.task) : ''
+    if (!prompt && !model) return []
     const fields = mergeContentFields({
       kind,
       content: { prompt },
-      fields: generationParams,
+      fields: {
+        ...(params.task.generation?.params ?? {}),
+        ...(model ? { aiModel: model } : {}),
+      },
     })
     return Object.keys(fields).length
       ? [
@@ -1249,7 +1281,11 @@ function normalizeChainConnections(
     }
     const key = JSON.stringify([op.sourceNodeId, op.targetNodeId])
     if (pairs.has(key)) continue
-    if (task.nodes.length && kinds.get(op.sourceNodeId) === 'text' && kinds.get(op.targetNodeId) === 'image') {
+    if (
+      task.nodes.length &&
+      kinds.get(op.sourceNodeId) === 'text' &&
+      kinds.get(op.targetNodeId) === 'image'
+    ) {
       pairs.add(key)
       result.push({
         type: 'add_content_reference',
@@ -1797,14 +1833,19 @@ async function preparePlanFromTask(params: {
   let compiled: CompiledCanvasTask
   try {
     compiled = compileCanvasTask({
-      task: params.body.task,
+      task: withRequestedImageModel(params.body.task, params.body.message),
       selectedNodeIds: params.context.selectedNodeIds,
       snapshot,
     })
     const operations = compiled.patch?.operations ?? []
-    if (operations.some((op) => op.type === 'create_node' && op.kind === 'image' && !op.fields?.aiModel)) {
+    if (
+      operations.some(
+        (op) => op.type === 'create_node' && op.kind === 'image' && !op.fields?.aiModel
+      )
+    ) {
       const { image } = await getContentCanvasModelAvailabilityForRuntime()
-      const model = image.enabledModelIds.find((id) => id.startsWith('jimeng-')) ?? image.defaultModelId
+      const model =
+        image.enabledModelIds.find((id) => id.startsWith('jimeng-')) ?? image.defaultModelId
       if (model) {
         for (const op of operations) {
           if (op.type === 'create_node' && op.kind === 'image' && !op.fields?.aiModel) {

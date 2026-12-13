@@ -8,5 +8,6 @@ import {
 export const editablePresentationRebuildTask = task({
   id: 'editable-presentation-rebuild',
   machine: 'large-1x',
+  retry: { maxAttempts: 1 },
   run: (payload: EditablePresentationRebuildPayload) => rebuildPresentationAsEditable(payload),
 })

@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer'
 import { createLogger } from '@sim/logger'
 import { NextResponse } from 'next/server'
 import { sanitizeFileKey } from '@/lib/uploads/utils/file-utils'
@@ -209,7 +210,10 @@ export function createFileResponse(file: FileResponse): NextResponse {
   const { contentType, disposition } = getSecureFileHeaders(file.filename, file.contentType)
 
   const headers: Record<string, string> = {
-    'Content-Type': contentType,
+    'Content-Type':
+      contentType === 'text/plain' && isUtf8(file.buffer)
+        ? 'text/plain; charset=utf-8'
+        : contentType,
     'Content-Disposition': `${disposition}; ${encodeFilenameForHeader(file.filename)}`,
     'Cache-Control': file.cacheControl || 'public, max-age=31536000',
     'X-Content-Type-Options': 'nosniff',

@@ -270,6 +270,21 @@ describe('extractFilename', () => {
         )
       })
 
+      it('declares UTF-8 for Chinese text without transcoding legacy bytes', async () => {
+        for (const [buffer, expected] of [
+          [Buffer.from('商务出行'), 'text/plain; charset=utf-8'],
+          [Buffer.from([0xd6, 0xd0, 0xce, 0xc4]), 'text/plain'],
+        ] as const) {
+          const response = createFileResponse({
+            buffer,
+            contentType: 'text/plain',
+            filename: '介绍.txt',
+          })
+          expect(response.headers.get('Content-Type')).toBe(expected)
+          expect(Buffer.from(await response.arrayBuffer())).toEqual(buffer)
+        }
+      })
+
       it('should serve text files safely', () => {
         const response = createFileResponse({
           buffer: Buffer.from('Safe text content'),
@@ -278,7 +293,7 @@ describe('extractFilename', () => {
         })
 
         expect(response.status).toBe(200)
-        expect(response.headers.get('Content-Type')).toBe('text/plain')
+        expect(response.headers.get('Content-Type')).toBe('text/plain; charset=utf-8')
         expect(response.headers.get('Content-Disposition')).toBe('inline; filename="document.txt"')
       })
 

@@ -46,7 +46,8 @@ export const POST = withRouteHandler(async (request) => {
     const jobQueue = await getJobQueue()
     await jobQueue.enqueue('editable-presentation-rebuild', payload, {
       jobId: taskId,
-      maxAttempts: 2,
+      // The editable runtime retries individual pages and retains valid results.
+      maxAttempts: 1,
       metadata: { userId: auth.userId, workspaceId, workflowId },
       concurrencyKey: `editable-presentation:${workflowId}:${nodeId}`,
       concurrencyLimit: 1,

@@ -82,6 +82,102 @@ describe('runHermesCanvasTaskGateway', () => {
     })
   })
 
+  it.each([
+    { message: 'Retry missing poster', params: {}, prompt: 'Coffee', expected: undefined },
+    {
+      message: 'Retry missing poster',
+      params: { aiModel: 'jimeng-4.0' },
+      prompt: 'Coffee',
+      expected: 'jimeng-4.0',
+    },
+    {
+      message: '请直接用即梦 4.0 在原节点出图',
+      params: {},
+      prompt: undefined,
+      expected: 'jimeng-4.0',
+    },
+    {
+      message: 'Use chosen model',
+      params: { model: 'jimeng-4.5' },
+      prompt: 'Coffee',
+      expected: 'jimeng-4.5',
+    },
+  ])(
+    'preserves the image model on referenced retries: $message $params',
+    async ({ message, params, prompt, expected }) => {
+      const snapshot = createSnapshot()
+      snapshot.nodes.push({ ...snapshot.nodes[0], id: 'poster', values: { aiModel: 'jimeng-4.0' } })
+      mockLoadCanvasSnapshot.mockResolvedValue(snapshot)
+      mockExecuteLocalAgentTool.mockImplementation(async (_ctx, tool) => ({
+        name: tool.name,
+        success: true,
+        output: {},
+      }))
+      const result = await runHermesCanvasTaskGateway({
+        auditId: 'retry',
+        body: hermesCanvasTaskRunBodySchema.parse({
+          operation: 'propose',
+          userId: 'user-1',
+          workspaceId: 'workspace-1',
+          workflowId: 'workflow-1',
+          chatId: 'chat-1',
+          message,
+          task: {
+            taskType: 'output_generate',
+            risk: 'medium',
+            generation: {
+              outputType: 'image',
+              targets: ['poster'],
+              prompt,
+              params,
+              references: [
+                {
+                  type: 'image',
+                  fileId: 'uploaded-car-file',
+                  name: 'car.png',
+                  mediaType: 'image/png',
+                  key: 'workspace/workspace-1/car.png',
+                },
+              ],
+            },
+          },
+        }),
+      })
+      expect(result.success, JSON.stringify(result)).toBe(true)
+      const updates = mockExecuteLocalAgentTool.mock.calls[0][1].input.patch.operations.filter(
+        (op: { type: string }) => op.type === 'update_node'
+      )
+      expect(updates).toHaveLength(1)
+      expect(updates[0].fields.aiModel).toBe(expected)
+      if (prompt) expect(updates[0].fields.aiPrompt).toBe(prompt)
+    }
+  )
+
+  it('rejects a conflicting billed model before applying the patch', async () => {
+    const result = await runHermesCanvasTaskGateway({
+      auditId: 'conflict',
+      body: hermesCanvasTaskRunBodySchema.parse({
+        operation: 'propose',
+        userId: 'user-1',
+        workspaceId: 'workspace-1',
+        workflowId: 'workflow-1',
+        chatId: 'chat-1',
+        message: '请直接用即梦 4.0 出图',
+        task: {
+          taskType: 'output_generate',
+          risk: 'medium',
+          generation: {
+            outputType: 'image',
+            targets: ['selected-car'],
+            params: { aiModel: 'gemini-3.1-flash-image-preview' },
+          },
+        },
+      }),
+    })
+    expect(result.success).toBe(false)
+    expect(mockExecuteLocalAgentTool).not.toHaveBeenCalled()
+  })
+
   it('preserves node copy and creates one downstream reference for the legacy chain', async () => {
     mockExecuteLocalAgentTool
       .mockResolvedValueOnce({ name: 'canvas.apply_patch', success: true, output: {} })
@@ -89,12 +185,22 @@ describe('runHermesCanvasTaskGateway', () => {
     const result = await runHermesCanvasTaskGateway({
       auditId: 'copy-and-link',
       body: hermesCanvasTaskRunBodySchema.parse({
-        operation: 'propose', userId: 'user-1', workspaceId: 'workspace-1',
-        workflowId: 'workflow-1', chatId: 'chat-1', message: 'Write copy and link the poster',
+        operation: 'propose',
+        userId: 'user-1',
+        workspaceId: 'workspace-1',
+        workflowId: 'workflow-1',
+        chatId: 'chat-1',
+        message: 'Write copy and link the poster',
         task: {
-          taskType: 'create_chain', risk: 'medium',
+          taskType: 'create_chain',
+          risk: 'medium',
           nodes: [
-            { kind: 'text', clientNodeId: 'copy', title: 'Summer', content: { contentHtml: '<p>Beach</p>' } },
+            {
+              kind: 'text',
+              clientNodeId: 'copy',
+              title: 'Summer',
+              content: { contentHtml: '<p>Beach</p>' },
+            },
             { kind: 'image', clientNodeId: 'poster', title: 'Poster' },
           ],
           connections: [{ source: 'copy', target: 'poster' }],
@@ -105,7 +211,12 @@ describe('runHermesCanvasTaskGateway', () => {
     expect(mockExecuteLocalAgentTool.mock.calls[0][1].input.patch.operations).toMatchObject([
       { type: 'create_node', fields: { contentHtml: '<p>Beach</p>' } },
       { type: 'create_node', fields: { aiModel: 'jimeng-4.0' } },
-      { type: 'add_content_reference', sourceNodeId: 'copy', consumerNodeId: 'poster', role: 'text_context' },
+      {
+        type: 'add_content_reference',
+        sourceNodeId: 'copy',
+        consumerNodeId: 'poster',
+        role: 'text_context',
+      },
     ])
   })
 
@@ -113,10 +224,17 @@ describe('runHermesCanvasTaskGateway', () => {
     const result = await runHermesCanvasTaskGateway({
       auditId: 'bad-copy',
       body: hermesCanvasTaskRunBodySchema.parse({
-        operation: 'propose', userId: 'user-1', workspaceId: 'workspace-1',
-        workflowId: 'workflow-1', chatId: 'chat-1', message: 'Write the poster copy',
-        task: { taskType: 'create_nodes', risk: 'medium',
-          nodes: [{ kind: 'text', title: 'Poster', content: { invalid: 'Lost copy' } }] },
+        operation: 'propose',
+        userId: 'user-1',
+        workspaceId: 'workspace-1',
+        workflowId: 'workflow-1',
+        chatId: 'chat-1',
+        message: 'Write the poster copy',
+        task: {
+          taskType: 'create_nodes',
+          risk: 'medium',
+          nodes: [{ kind: 'text', title: 'Poster', content: { invalid: 'Lost copy' } }],
+        },
       }),
     })
     expect(result.success).toBe(false)
