@@ -6,6 +6,7 @@ import type {
   HermesCanvasTaskRunResponse,
   ParsedHermesCanvasTaskRunBody,
 } from '@/lib/api/contracts/internal/hermes-canvas-task'
+import { getContentCanvasModelAvailabilityForRuntime } from '@/lib/content-canvas/service-config'
 import { runLocalCanvasAgentHeadless } from '@/lib/copilot/request/lifecycle/local-canvas-agent'
 import {
   buildCanvasSummaryTextFromParts,
@@ -569,8 +570,15 @@ function mergeContentFields(params: {
   }
 
   if (params.kind === 'text') {
-    const html = contentString('textHtml', 'html') || stringValue(direct('contentHtml'))
-    const text = contentString('text') || stringValue(direct('text'))
+    const html = contentString('textHtml', 'contentHtml', 'html') ||
+      stringValue(direct('contentHtml')) || stringValue(direct('textHtml')) || stringValue(direct('html'))
+    const text = contentString('text', 'body', 'value', 'content') || stringValue(direct('text')) ||
+      stringValue(direct('body')) || stringValue(direct('content'))
+    if (!html && !text && Object.keys(content).some((key) =>
+      !['prompt', 'aiPrompt', 'aiModel'].includes(key) && content[key] != null
+    )) {
+      throw new Error('Text content was not recognized. Use content.text or content.textHtml.')
+    }
     if (html) output.contentHtml = html
     else if (text) output.contentHtml = normalizeTextHtml(text)
     const prompt = contentString('aiPrompt', 'prompt') || stringValue(direct('aiPrompt'))
@@ -725,15 +733,18 @@ function compileUpdateOperations(params: {
     const nodeId = update.target
       ? resolveNodeRef({ ref: update.target, selectedNodeIds: params.selectedNodeIds })
       : (update.nodeId ?? update.clientId)
-    if (!nodeId) return []
-    const kind = update.kindHint ?? lookupNodeKind(params.snapshot, nodeId)
-    if (!kind) return []
+    if (!nodeId) throw new Error('Update requires a target node')
+    const kind = update.kindHint ?? lookupNodeKind(params.snapshot, nodeId) ??
+      params.task.nodes.find((node, index) => getTaskNodeClientId(node, index) === nodeId)?.kind
+    if (!kind) throw new Error(`Unknown update target: ${nodeId}`)
     const fields = mergeContentFields({
       kind,
       content: update.content,
       fields: update.fields,
     })
-    if (Object.keys(fields).length === 0) return []
+    if (Object.keys(fields).length === 0) {
+      throw new Error(`Update for ${nodeId} has no writable fields. Use content.text for copy.`)
+    }
     return [
       {
         type: 'update_node',
@@ -756,7 +767,9 @@ function compileUpdateOperations(params: {
       content: params.task.content,
       fields: params.task.fields,
     })
-    if (Object.keys(fields).length === 0) return []
+    if (Object.keys(fields).length === 0) {
+      throw new Error(`Update for ${nodeId} has no writable fields. Use content.text for copy.`)
+    }
     return [
       {
         type: 'update_node',
@@ -1207,6 +1220,51 @@ function summarizeCompiledTask(params: {
   return lines.join('\n')
 }
 
+/**
+ * A data reference includes its own visible edge. Older chain proposals sent only a
+ * forward edge from the copy to its illustration, leaving the illustration without input.
+ * Explicit edge-only edits and unsupported pairs remain ordinary connections.
+ */
+function normalizeChainConnections(
+  operations: LocalCanvasPatchOperation[],
+  task: HermesCanvasTaskPayload,
+  snapshot: CanvasSnapshot
+): LocalCanvasPatchOperation[] {
+  if (!task.connections.length || ['edge_connect', 'connect_nodes'].includes(task.taskType)) {
+    return operations
+  }
+  const kinds = new Map(snapshot.nodes.map((node) => [node.id, node.kind]))
+  task.nodes.forEach((node, index) => kinds.set(getTaskNodeClientId(node, index), node.kind))
+  const pairs = new Set<string>()
+  for (const op of operations) {
+    if (op.type === 'add_content_reference') {
+      pairs.add(JSON.stringify([op.sourceNodeId, op.consumerNodeId]))
+    }
+  }
+  const result: LocalCanvasPatchOperation[] = []
+  for (const op of operations) {
+    if (op.type !== 'connect') {
+      result.push(op)
+      continue
+    }
+    const key = JSON.stringify([op.sourceNodeId, op.targetNodeId])
+    if (pairs.has(key)) continue
+    if (task.nodes.length && kinds.get(op.sourceNodeId) === 'text' && kinds.get(op.targetNodeId) === 'image') {
+      pairs.add(key)
+      result.push({
+        type: 'add_content_reference',
+        operationId: op.operationId,
+        sourceNodeId: op.sourceNodeId,
+        consumerNodeId: op.targetNodeId,
+        role: 'text_context',
+      })
+    } else {
+      result.push(op)
+    }
+  }
+  return result
+}
+
 function compileCanvasTask(params: {
   task: HermesCanvasTaskPayload
   selectedNodeIds: string[]
@@ -1253,7 +1311,7 @@ function compileCanvasTask(params: {
   ]
   const patch = operations.length
     ? ({
-        operations,
+        operations: normalizeChainConnections(operations, params.task, params.snapshot),
         reason: params.task.goal || `Compile SIM canvas task ${params.task.taskType}`,
       } satisfies LocalCanvasPatch)
     : undefined
@@ -1743,6 +1801,18 @@ async function preparePlanFromTask(params: {
       selectedNodeIds: params.context.selectedNodeIds,
       snapshot,
     })
+    const operations = compiled.patch?.operations ?? []
+    if (operations.some((op) => op.type === 'create_node' && op.kind === 'image' && !op.fields?.aiModel)) {
+      const { image } = await getContentCanvasModelAvailabilityForRuntime()
+      const model = image.enabledModelIds.find((id) => id.startsWith('jimeng-')) ?? image.defaultModelId
+      if (model) {
+        for (const op of operations) {
+          if (op.type === 'create_node' && op.kind === 'image' && !op.fields?.aiModel) {
+            op.fields = { ...op.fields, aiModel: model }
+          }
+        }
+      }
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'SIM canvas task compilation failed'
     return {

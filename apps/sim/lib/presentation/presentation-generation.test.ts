@@ -10,6 +10,7 @@ const {
   mockLoadWorkflowFromNormalizedTables,
   mockReleaseCredits,
   mockReserveCredits,
+  mockSettleCredits,
 } = vi.hoisted(
   () => ({
     mockCallHermesResponse: vi.fn(),
@@ -17,6 +18,7 @@ const {
     mockLoadWorkflowFromNormalizedTables: vi.fn(),
     mockReleaseCredits: vi.fn(),
     mockReserveCredits: vi.fn(),
+    mockSettleCredits: vi.fn(),
   })
 )
 
@@ -75,6 +77,7 @@ vi.mock('@/lib/hermes/client', () => ({
 vi.mock('@/lib/credits/wallet', () => ({
   releaseCredits: mockReleaseCredits,
   reserveCredits: mockReserveCredits,
+  settleCredits: mockSettleCredits,
 }))
 
 vi.mock('@/lib/hermes/sim-agent', () => ({
@@ -254,6 +257,11 @@ describe('generatePresentationForCanvasNode', () => {
 
     const hermesInput = mockCallHermesResponse.mock.calls[0]?.[0]?.input
     expect(hermesInput).toEqual(expect.any(String))
+    expect(mockSettleCredits).toHaveBeenCalledWith(expect.objectContaining({
+      operationId: mockReserveCredits.mock.calls[0][0].operationId,
+      consumedCredits: 18,
+      userId: 'user-1',
+    }))
     expect(hermesInput).toContain('PRIMARY CONTENT TEXT POLICY')
     expect(hermesInput).toContain('VISIBLE TEXT TO RENDER EXACTLY')
     expect(hermesInput).toContain('presentationRole=primary_content')

@@ -9,7 +9,7 @@ export const EMBEDDING_DIMENSIONS = 1536 as const
 
 export const DEFAULT_EMBEDDING_MODEL = 'text-embedding-3-small'
 
-export type EmbeddingProviderKind = 'openai' | 'azure-openai' | 'gemini'
+export type EmbeddingProviderKind = 'openai' | 'azure-openai' | 'gemini' | 'dashscope'
 
 export type TokenizerProviderId = 'openai' | 'google'
 
@@ -22,6 +22,11 @@ export interface EmbeddingModelInfo {
 }
 
 export const SUPPORTED_EMBEDDING_MODELS: Partial<Record<string, EmbeddingModelInfo>> = {
+  'text-embedding-v4': {
+    provider: 'dashscope',
+    pricingId: 'text-embedding-v4',
+    tokenizerProvider: 'openai',
+  },
   'text-embedding-3-small': {
     provider: 'openai',
     pricingId: 'text-embedding-3-small',

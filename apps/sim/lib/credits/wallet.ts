@@ -53,13 +53,16 @@ export async function getCreditWallet(userId: string): Promise<CreditWalletSumma
 }
 
 /** Returns the currently reserved amount for one idempotent credit operation. */
-export async function getReservedCreditsForOperation(operationId: string): Promise<number> {
+export async function getReservedCreditsForOperation(operationId: string, userId: string, workspaceId: string): Promise<number> {
   const [reservation] = await db
     .select({ reservedCredits: platformCreditLedger.reservedDelta })
     .from(platformCreditLedger)
     .where(
       and(
         eq(platformCreditLedger.operationId, operationId),
+        eq(platformCreditLedger.actorUserId, userId),
+        eq(platformCreditLedger.workspaceId, workspaceId),
+        eq(platformCreditLedger.capability, 'presentation'),
         eq(platformCreditLedger.eventType, 'reserve')
       )
     )

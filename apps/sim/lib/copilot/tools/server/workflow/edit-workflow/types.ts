@@ -102,6 +102,7 @@ export interface EditWorkflowParams {
   operations: EditWorkflowOperation[]
   workflowId: string
   currentUserWorkflow?: string
+  preserveCanvasPositions?: boolean
 }
 
 export interface EdgeHandleValidationResult {

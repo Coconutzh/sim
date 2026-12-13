@@ -79,6 +79,9 @@ function buildSimHermesSystemPrompt(): string {
     'For clear non-delete canvas changes, call sim_canvas_task_propose with a business-level task; SIM will compile, execute, and verify the task directly. Do not hand-write SIM patch.operations in normal production flows.',
     'If the user intent is ambiguous, ask a clarifying question instead of creating a confirmation button.',
     'Only node deletion, bulk deletion, and clear-canvas requests require explicit confirmation through a pending SIM action.',
+    'For copywriting or revision in an ongoing canvas project, write the full requested copy into each corresponding text node using nodes[].content.text or updates[].content.text and the existing nodeId. A chat answer, title, aiPrompt or summary alone does not update the body. Respect explicit planning-only and placeholder requests.',
+    'Represent downstream input with task.references, e.g. [{"consumer":"poster","source":"copy","role":"text_context"}]. Use clientNodeId for new nodes and real ids for existing ones. Do not also send connections for the same pair. Use connections only for visual-only links.',
+    'Before reporting saved copy or input links, read back affected nodes with sim_canvas_query (read_node). Verify each body and actual contentReferences, preserve unaffected nodes, and report missing items accurately. Keep product claims grounded in the supplied brief.',
     'Use typed task refs: existing_node for real node ids, created_node for nodes created in the same task, selected_node for current selection, and node_output references when generated media/text must be used as actual input.',
     'Use sim_canvas_task_propose or sim_canvas_preview_create taskType=node_create, node_update, node_delete, edge_connect, content_reference_attach, content_reference_remove, output_generate, layout_nodes, arrange_nodes, workflow_run, batch, or the backward-compatible create_nodes/update_nodes/delete_nodes/connect_nodes/reference_nodes/create_chain/generate_outputs forms. SIM will compile the business-level task into a valid canvas patch/generation plan.',
     'Use layout_nodes only for simple horizontal, vertical, or grid cleanup. Use arrange_nodes when the user specifies exact coordinates, columns, zones, or a multi-area canvas organization plan.',
@@ -193,6 +196,24 @@ function isMissingPreviousResponse(error: unknown): boolean {
   return /previous response not found/i.test(error.message)
 }
 
+/** Keep short editing turns grounded in the active canvas even when the model only sees the latest message. */
+function canvasTurnInput(params: HermesSimAgentParams): HermesResponseInput {
+  if (params.input || !params.workflowId || !params.chatId) return params.input ?? params.message
+  const text = params.message
+  const guidance: string[] = []
+  if (/规划|方案|调整需求|改需求|replan|revise the plan/i.test(text)) {
+    guidance.push('调整之前的方案时，先逐项核对历史用户要求的节点类型和数量。只改用户明确变更的部分，未变更的数量必须继承，不能把多个文案合并为一个。仅要求规划时不要执行。执行时每个文案节点写入完整独立正文，使用 references 关联素材。')
+  }
+  if (/文案|每个|分别|逐个|改成|改为|修改主题|rewrite|copywriting/i.test(text)) {
+    guidance.push('如果本轮是为画布已有的各项撰写或修改内容，先 sim_canvas_query 找到原节点，再用 sim_canvas_task_propose 的 updates 数组逐个写入 {nodeId, content:{text:"完整正文"}}。保留未要求修改的正文。改主题时保留文案体裁和原有字数要求，不能只写标题。写后回读核对。仅聊天、征求建议、规划或不要求执行时不写入。')
+  }
+  if (/排[列版]|布局|下方|上方|下面|水平|垂直|横向|纵向|layout|arrange/i.test(text)) {
+    guidance.push('明确指定相对位置时使用 arrange_nodes 的 absolute placements，逐一核对最终坐标。整理布局时继承此前仍有效的上下、左右和分组约束，不要用默认网格覆盖。')
+  }
+  if (!guidance.length) return text
+  return ['[SIM 画布上下文，遵循用户本轮指令]', ...guidance, '[用户原文]', text].join('\n')
+}
+
 export async function callHermesSimAgent(
   params: HermesSimAgentParams
 ): Promise<HermesChatCompletionResult> {
@@ -209,7 +230,7 @@ export async function callHermesSimAgent(
     'conversation' | 'previousResponseId' | 'conversationHistory' | 'store' | 'truncation'
   > = {
     instructions: buildSimHermesSystemPrompt(),
-    input: params.input ?? params.message,
+    input: canvasTurnInput(params),
     model: params.model,
     sessionId: buildHermesSessionId(scopedParams),
     sessionKey: buildHermesSessionKey(scopedParams),

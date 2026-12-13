@@ -10,6 +10,12 @@ const { mockExecuteLocalAgentTool, mockLoadCanvasSnapshot, mockResolveLocalAgent
     mockResolveLocalAgentContext: vi.fn(),
   }))
 
+vi.mock('@/lib/content-canvas/service-config', () => ({
+  getContentCanvasModelAvailabilityForRuntime: async () => ({
+    image: { enabledModelIds: ['jimeng-4.0'], defaultModelId: 'jimeng-4.0' },
+  }),
+}))
+
 vi.mock('@/lib/copilot/request/lifecycle/local-canvas-agent/tool-executor-bridge', () => ({
   executeLocalAgentTool: mockExecuteLocalAgentTool,
 }))
@@ -74,6 +80,48 @@ describe('runHermesCanvasTaskGateway', () => {
       streamContext: { wasAborted: false },
       options: {},
     })
+  })
+
+  it('preserves node copy and creates one downstream reference for the legacy chain', async () => {
+    mockExecuteLocalAgentTool
+      .mockResolvedValueOnce({ name: 'canvas.apply_patch', success: true, output: {} })
+      .mockResolvedValueOnce({ name: 'canvas.verify_patch', success: true, output: {} })
+    const result = await runHermesCanvasTaskGateway({
+      auditId: 'copy-and-link',
+      body: hermesCanvasTaskRunBodySchema.parse({
+        operation: 'propose', userId: 'user-1', workspaceId: 'workspace-1',
+        workflowId: 'workflow-1', chatId: 'chat-1', message: 'Write copy and link the poster',
+        task: {
+          taskType: 'create_chain', risk: 'medium',
+          nodes: [
+            { kind: 'text', clientNodeId: 'copy', title: 'Summer', content: { contentHtml: '<p>Beach</p>' } },
+            { kind: 'image', clientNodeId: 'poster', title: 'Poster' },
+          ],
+          connections: [{ source: 'copy', target: 'poster' }],
+        },
+      }),
+    })
+    expect(result.success, JSON.stringify(result)).toBe(true)
+    expect(mockExecuteLocalAgentTool.mock.calls[0][1].input.patch.operations).toMatchObject([
+      { type: 'create_node', fields: { contentHtml: '<p>Beach</p>' } },
+      { type: 'create_node', fields: { aiModel: 'jimeng-4.0' } },
+      { type: 'add_content_reference', sourceNodeId: 'copy', consumerNodeId: 'poster', role: 'text_context' },
+    ])
+  })
+
+  it('rejects an unsupported copy payload instead of accepting an empty body', async () => {
+    const result = await runHermesCanvasTaskGateway({
+      auditId: 'bad-copy',
+      body: hermesCanvasTaskRunBodySchema.parse({
+        operation: 'propose', userId: 'user-1', workspaceId: 'workspace-1',
+        workflowId: 'workflow-1', chatId: 'chat-1', message: 'Write the poster copy',
+        task: { taskType: 'create_nodes', risk: 'medium',
+          nodes: [{ kind: 'text', title: 'Poster', content: { invalid: 'Lost copy' } }] },
+      }),
+    })
+    expect(result.success).toBe(false)
+    expect(result.error).toContain('content.text')
+    expect(mockExecuteLocalAgentTool).not.toHaveBeenCalled()
   })
 
   it('rejects show-planning proposal writes that skip the required scaffold', async () => {
@@ -601,17 +649,18 @@ describe('runHermesCanvasTaskGateway', () => {
     mockLoadCanvasSnapshot.mockResolvedValue({
       workflowId: 'workflow-1',
       workspaceId: 'workspace-1',
-      nodes: [
-        {
-          id: 'planning-structure',
-          name: '整体结构',
-          blockType: 'content',
-          kind: 'text',
-          position: { x: 0, y: 0 },
-          values: {},
-          raw: {},
+      nodes: ['positioning', 'concept', 'structure'].map((section) => ({
+        id: `planning-${section}`,
+        name: section,
+        blockType: 'content',
+        kind: 'text',
+        position: { x: 0, y: 0 },
+        values: {
+          planningSection: section,
+          contentHtml: `<p>Complete draft for the ${section} section of the show.</p>`,
         },
-      ],
+        raw: {},
+      })),
       edges: [],
     })
     mockExecuteLocalAgentTool
@@ -654,7 +703,7 @@ describe('runHermesCanvasTaskGateway', () => {
             {
               target: { type: 'existing_node', nodeId: 'planning-structure' },
               fields: {
-                contentHtml: '<p>Structure</p>',
+                contentHtml: '<p>Complete draft for the structure section of the show.</p>',
                 planningSection: 'structure',
                 planningStage: 'structure',
                 planningStatus: 'draft',

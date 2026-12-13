@@ -80,6 +80,17 @@ describe('callHermesSimAgent', () => {
     })
   })
 
+  it('keeps copy edits and plan revisions grounded in the existing canvas', async () => {
+    mockEnv.HERMES_NATIVE_CONVERSATION_CHAIN_ENABLED = 'false'
+    const message = '重新规划文案节点，先不要执行'
+    await callHermesSimAgent({ userId: 'u', organizationId: 'org', workspaceId: 'w',
+      workflowId: 'workflow', chatId: 'chat', message })
+    const input = mockCallHermesResponse.mock.calls[0][0].input
+    expect(input).toContain('未变更的数量必须继承')
+    expect(input).toContain('完整正文')
+    expect(input.endsWith(message)).toBe(true)
+  })
+
   it('uses the provided organization id in Hermes session scope and metadata', async () => {
     mockEnv.HERMES_NATIVE_CONVERSATION_CHAIN_ENABLED = 'false'
 

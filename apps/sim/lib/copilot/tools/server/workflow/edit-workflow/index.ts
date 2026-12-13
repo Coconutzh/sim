@@ -371,7 +371,10 @@ export const editWorkflowServerTool: BaseServerTool<EditWorkflowParams, unknown>
 
     let layoutedBlocks = finalWorkflowState.blocks
 
-    if (layoutBlockIds.length > 0 || resizedBlockIds.length > 0 || shiftSourceBlockIds.length > 0) {
+    if (
+      !params.preserveCanvasPositions &&
+      (layoutBlockIds.length > 0 || resizedBlockIds.length > 0 || shiftSourceBlockIds.length > 0)
+    ) {
       try {
         transferBlockHeights(workflowState.blocks, finalWorkflowState.blocks)
         layoutedBlocks = applyTargetedLayout(finalWorkflowState.blocks, finalWorkflowState.edges, {

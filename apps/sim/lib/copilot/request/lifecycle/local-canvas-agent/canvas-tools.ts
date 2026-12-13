@@ -1244,10 +1244,18 @@ async function executeCanvasToolUnchecked(
     })
     if (operations.length === 0) throw new Error('Patch did not produce executable operations')
     const editOutputs: unknown[] = []
+    /** A content reference must not rearrange nodes explicitly placed by the author. */
+    const additions = mutationPatch.operations.filter((op) => op.type === 'create_node')
+    const preserveCanvasPositions = additions.length
+      ? additions.every((op) => op.position !== undefined)
+      : mutationPatch.operations.some((op) =>
+          ['move_node', 'add_content_reference', 'remove_content_reference'].includes(op.type)
+        )
     const output = await editWorkflowServerTool.execute(
       {
         workflowId: context.workflowId,
         operations,
+        ...(preserveCanvasPositions ? { preserveCanvasPositions: true } : {}),
       },
       {
         userId: context.userId,
@@ -1273,6 +1281,7 @@ async function executeCanvasToolUnchecked(
             {
               workflowId: context.workflowId,
               operations: layoutOperations,
+              preserveCanvasPositions: true,
             },
             {
               userId: context.userId,

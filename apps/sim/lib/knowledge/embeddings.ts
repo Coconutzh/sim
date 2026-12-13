@@ -123,6 +123,28 @@ function buildOpenAIProvider(modelName: string, apiKey: string): ResolvedProvide
   })
 }
 
+/** DashScope's compatible endpoint returns indexed vectors in batches of up to ten. */
+function buildDashScopeProvider(modelName: string, apiKey: string): ResolvedProvider['buildRequest'] {
+  const build = buildOpenAIProvider(modelName, apiKey)
+  return (inputs, inputType) => ({
+    ...build(inputs, inputType),
+    apiUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1/embeddings',
+    parse: (json) => {
+      const { data } = json as { data: Array<{ index: number; embedding: number[] }> }
+      if (!Array.isArray(data) || data.length !== inputs.length) {
+        throw new Error('Incomplete DashScope embedding response')
+      }
+      return data.sort((a, b) => a.index - b.index).map(({ index, embedding }, i) => {
+        if (index !== i || !Array.isArray(embedding) || embedding.length !== EMBEDDING_DIMENSIONS ||
+          !embedding.every(Number.isFinite)) {
+          throw new Error('Invalid DashScope embedding vector')
+        }
+        return embedding
+      })
+    },
+  })
+}
+
 function buildAzureOpenAIProvider(
   deployment: string,
   apiKey: string,
@@ -230,6 +252,19 @@ async function resolveProvider(
         azureEndpoint!,
         azureApiVersion!
       ),
+    }
+  }
+
+  if (info.provider === 'dashscope') {
+    const apiKey = env.KB_DASHSCOPE_API_KEY
+    if (!apiKey) throw new Error('KB_DASHSCOPE_API_KEY is not configured')
+    return {
+      modelName: embeddingModel,
+      pricingId: info.pricingId,
+      isBYOK: false,
+      tokenizerProvider: info.tokenizerProvider,
+      maxItemsPerRequest: 10,
+      buildRequest: buildDashScopeProvider(embeddingModel, apiKey),
     }
   }
 

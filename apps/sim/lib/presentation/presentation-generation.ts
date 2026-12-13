@@ -15,7 +15,7 @@ import {
 import { buildHermesSessionId, buildHermesSessionKey } from '@/lib/hermes/sim-agent'
 import { buildSimPresentationHermesGuidance } from '@/lib/presentation/hermes-presentation-guidance'
 import { getMediaCreditQuote } from '@/lib/credits/media-pricing'
-import { releaseCredits, reserveCredits } from '@/lib/credits/wallet'
+import { releaseCredits, reserveCredits, settleCredits } from '@/lib/credits/wallet'
 import { normalizePresentationArtifact } from '@/lib/presentation/presentation-artifacts'
 import {
   type ContentReferenceRecord,
@@ -786,6 +786,22 @@ export async function generatePresentationForCanvasNode(params: {
       throw new Error('Hermes completed without uploading a PPT artifact to SIM')
     }
     assertExpectedPresentationImageBackend(artifact)
+
+    /** Older Hermes deployments omit the operation ID on upload. Wallet settlement is idempotent. */
+    const actualSlides = artifact.manifest.slideCount
+    if (!actualSlides || !Number.isInteger(actualSlides) || actualSlides < 1 || actualSlides > estimatedSlideCount) {
+      throw new Error('Invalid or unauthorized slide count in uploaded PPT manifest')
+    }
+    await settleCredits({
+      userId: params.userId,
+      operationId: creditOperationId,
+      consumedCredits: actualSlides * (estimatedCredits / estimatedSlideCount),
+      capability: 'presentation',
+      modelId: 'gpt-image-2',
+      workspaceId: params.workspaceId,
+      workflowId: params.workflowId,
+      metadata: { actualSlideCount: actualSlides, pptxFileId: artifact.pptxFile.id },
+    })
 
     await updatePresentationNodeState({
       workflowId: params.workflowId,

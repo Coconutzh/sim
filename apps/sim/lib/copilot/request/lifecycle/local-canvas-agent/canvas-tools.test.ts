@@ -739,6 +739,7 @@ describe('local canvas tools', () => {
     expect(result.success).toBe(true)
     const [executeInput, executeContext] = mockEditWorkflowExecute.mock.calls[0]
     expect(executeInput).toMatchObject({ workflowId: 'workflow-1' })
+    expect(executeInput.preserveCanvasPositions).toBe(true)
     expect(executeInput.operations).toHaveLength(4)
     expect(executeInput.operations).toEqual(
       expect.arrayContaining([
@@ -833,6 +834,8 @@ describe('local canvas tools', () => {
     expect(mockEditWorkflowExecute.mock.calls[0][0].operations).toEqual(
       expect.arrayContaining([expect.objectContaining({ operation_type: 'add' })])
     )
+    expect(mockEditWorkflowExecute.mock.calls[0][0].preserveCanvasPositions).toBeUndefined()
+    expect(mockEditWorkflowExecute.mock.calls[1][0].preserveCanvasPositions).toBe(true)
     expect(mockEditWorkflowExecute.mock.calls[1][0].operations).toEqual([
       expect.objectContaining({ operation_type: 'edit', params: { position: { x: 0, y: 0 } } }),
       expect.objectContaining({ operation_type: 'edit', params: { position: { x: 360, y: 0 } } }),
