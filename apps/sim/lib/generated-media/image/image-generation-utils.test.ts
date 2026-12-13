@@ -13,14 +13,14 @@ import {
 } from '@/lib/generated-media/image/image-generation-utils'
 
 describe('image-generation-utils', () => {
-  it('exposes the catalog-backed image model list and defaults to Jimeng 4.5', () => {
+  it('exposes the catalog-backed image model list and keeps the saved Jimeng id and shows the active model', () => {
     expect(DEFAULT_IMAGE_AI_MODEL).toBe('jimeng-4.5')
     expect(DEFAULT_IMAGE_PERSPECTIVE_MODEL).toBe('gemini-3-pro-image-preview')
     expect(DEFAULT_IMAGE_REPAINT_MODEL).toBe('gemini-3-pro-image')
     expect(DEFAULT_IMAGE_REPAINT_RESOLUTION).toBe('2K')
     expect(getImageGenerationModelOptions()).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ id: 'jimeng-4.5' }),
+        expect.objectContaining({ id: 'jimeng-4.5', label: '即梦 5.0 Pro' }),
         expect.objectContaining({ id: 'jimeng-4.0' }),
         expect.objectContaining({ id: 'gemini-3.1-flash-image-preview' }),
         expect.objectContaining({ id: 'gemini-3-pro-image' }),

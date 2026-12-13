@@ -165,7 +165,7 @@ describe('generateWorkspaceImageFromPrompt', () => {
       buffer: Buffer.from('image-binary'),
       mimeType: 'image/png',
       provider: 'ark',
-      providerModel: 'doubao-seedream-4-5-251128',
+      providerModel: 'doubao-seedream-5-0-pro-260628',
       revisedPrompt: 'A bright cover image',
     })
     mockUploadWorkspaceFile.mockResolvedValue({

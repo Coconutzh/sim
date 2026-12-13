@@ -199,6 +199,22 @@ function remapVariableIdsInSubBlocks(
   return updated
 }
 
+function remapContentReferences(
+  subBlocks: SubBlockRecord,
+  blockIdMapping: ReadonlyMap<string, string>
+): SubBlockRecord {
+  const references = subBlocks.contentReferences
+  if (!Array.isArray(references?.value)) return subBlocks
+
+  // As with edges, never carry a dangling source ID into the copy.
+  const value = references.value.flatMap((ref: unknown) => {
+    if (!isRecord(ref) || typeof ref.sourceBlockId !== 'string') return []
+    const sourceBlockId = blockIdMapping.get(ref.sourceBlockId)
+    return sourceBlockId ? [{ ...ref, sourceBlockId }] : []
+  })
+  return { ...subBlocks, contentReferences: { ...references, value } }
+}
+
 function remapWorkflowReferencesInSubBlocks(
   subBlocks: SubBlockRecord,
   workflowIdMap: Map<string, string> | undefined
@@ -451,6 +467,12 @@ export async function duplicateWorkflow(
           !Array.isArray(updatedSubBlocks)
         ) {
           updatedSubBlocks = sanitizeSubBlocksForDuplicate(updatedSubBlocks as SubBlockRecord)
+          if (block.type === 'content') {
+            updatedSubBlocks = remapContentReferences(
+              updatedSubBlocks as SubBlockRecord,
+              blockIdMapping
+            )
+          }
         }
         if (
           varIdMapping.size > 0 &&

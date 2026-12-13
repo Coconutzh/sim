@@ -95,6 +95,54 @@ describe('duplicateWorkflow ordering', () => {
     mockGetUserEntityPermissions.mockResolvedValue('write')
   })
 
+  it('remaps content references to the copied nodes without changing the source', async () => {
+    const refs = [
+      { sourceBlockId: 'text', sourceVariant: 'text', role: 'text_context' },
+      { sourceBlockId: 'missing', sourceVariant: 'text', role: 'text_context' },
+      { sourceBlockId: 'photo', sourceVariant: 'image', role: 'image_reference' },
+    ]
+    const subBlocks = {
+      contentReferences: { id: 'contentReferences', type: 'short-input', value: refs },
+      contentHtml: { value: 'text' },
+    }
+    const inserts: unknown[] = []
+    const tx = createMockTx(
+      [
+        [{ id: 'original', workspaceId: 'workspace-123', folderId: null, variables: {} }],
+        [],
+        [],
+        [
+          { id: 'target', type: 'content', subBlocks },
+          { id: 'text', type: 'content', subBlocks: {} },
+          { id: 'photo', type: 'content', subBlocks: {} },
+        ],
+        [{ id: 'link', sourceBlockId: 'target', targetBlockId: 'text' }],
+        [],
+      ],
+      undefined,
+      (values) => inserts.push(values)
+    )
+    mockDb.transaction.mockImplementation((run) => run(tx))
+    await duplicateWorkflow({
+      sourceWorkflowId: 'original',
+      userId: 'user-123',
+      name: 'Copy',
+      workspaceId: 'workspace-123',
+    })
+
+    const [target, text, photo] = inserts[1] as { id: string; subBlocks: typeof subBlocks }[]
+    expect(target.subBlocks.contentReferences).toEqual({
+      ...subBlocks.contentReferences,
+      value: [
+        { ...refs[0], sourceBlockId: text.id },
+        { ...refs[2], sourceBlockId: photo.id },
+      ],
+    })
+    expect(inserts[2]).toMatchObject([{ sourceBlockId: target.id, targetBlockId: text.id }])
+    expect(target.subBlocks.contentHtml.value).toBe('text')
+    expect(refs.map((ref) => ref.sourceBlockId)).toEqual(['text', 'missing', 'photo'])
+  })
+
   it('uses mixed-sibling top insertion sort order', async () => {
     let insertedWorkflowValues: Record<string, unknown> | null = null
     const tx = createMockTx(

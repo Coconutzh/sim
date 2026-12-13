@@ -276,7 +276,7 @@ export const CONTENT_CANVAS_MODEL_CATALOG: readonly ContentCanvasModelDefinition
     capability: 'image',
     family: 'ark',
     serviceKind: 'ark-image',
-    label: '即梦 4.5',
+    label: '即梦 5.0 Pro',
     description: '画质更高，适合成片感更强的图片',
     referenceCapability: IMAGE_TEXT_AND_IMAGE_CAPABILITY,
   },

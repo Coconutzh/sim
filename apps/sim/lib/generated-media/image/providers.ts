@@ -23,9 +23,10 @@ const GPT_IMAGE_2_MODEL = 'gpt-image-2' as const
 type ImageMaskEditQuality = 'low' | 'medium' | 'high'
 type ProviderImageModelId = ImageGenerationModelId | ImageMaskEditModelId
 
+// Keep persisted canvas IDs and credit tiers stable across Ark model retirements.
 const JIMENG_PROVIDER_MODEL_MAP: Partial<Record<ImageGenerationModelId, string>> = {
-  'jimeng-4.0': 'doubao-seedream-4-0-250828',
-  'jimeng-4.5': 'doubao-seedream-4-5-251128',
+  'jimeng-4.0': 'doubao-seedream-4-0-20260415',
+  'jimeng-4.5': 'doubao-seedream-5-0-pro-260628',
 }
 
 interface GenerateImageWithProviderInput {
@@ -62,19 +63,10 @@ export interface GeneratedImageProviderResult {
   revisedPrompt?: string
 }
 
-function getKeyFingerprint(apiKey: string): string {
-  if (apiKey.length <= 8) return `${apiKey.slice(0, 2)}***`
-  return `${apiKey.slice(0, 4)}...${apiKey.slice(-4)}`
-}
-
 function throwIfAborted(abortSignal?: AbortSignal): void {
   if (abortSignal?.aborted) {
     throw new Error('Request was cancelled')
   }
-}
-
-function looksLikeBase64Value(apiKey: string): boolean {
-  return /^[A-Za-z0-9+/=]+$/.test(apiKey) && apiKey.includes('=')
 }
 
 function inferMimeTypeFromUrl(url: string | undefined): string {
@@ -837,6 +829,15 @@ async function generateImageWithGeminiCompatible({
   }
 }
 
+function getArkImageMimeType(buffer: Buffer): string {
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'image/jpeg'
+  if (buffer.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return 'image/png'
+  if (buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP') {
+    return 'image/webp'
+  }
+  throw new Error('图片服务未返回有效的图片格式，请重试。')
+}
+
 async function generateImageWithArk({
   model,
   prompt,
@@ -889,16 +890,11 @@ async function generateImageWithArk({
       (payload.error as { message?: string } | undefined)?.message ||
       (typeof payload.message === 'string' ? payload.message : undefined) ||
       `Ark image request failed (${response.status})`
-    logger.error('Ark image generation failed', {
-      model,
-      providerModel,
-      status: response.status,
-      error: errorMessage,
-      keyLength: service.apiKey.length,
-      keyFingerprint: getKeyFingerprint(service.apiKey),
-      looksBase64Encoded: looksLikeBase64Value(service.apiKey),
-      baseUrl: endpoint,
-    })
+    const code = (payload.error as { code?: string } | undefined)?.code
+    logger.error('Ark image generation failed', { model, providerModel, status: response.status, code })
+    if (/has not activated the model|currently closed or temporarily unavailable/i.test(errorMessage)) {
+      throw new Error('该即梦模型未开通或暂不可用，请切换其他图片模型或联系管理员。')
+    }
     throw new Error(errorMessage)
   }
 
@@ -916,9 +912,11 @@ async function generateImageWithArk({
   }
 
   if (firstResult.b64_json) {
+    const buffer = Buffer.from(firstResult.b64_json, 'base64')
+    const mimeType = getArkImageMimeType(buffer)
     return {
-      buffer: Buffer.from(firstResult.b64_json, 'base64'),
-      mimeType: 'image/png',
+      buffer,
+      mimeType,
       provider: 'ark',
       providerModel,
       revisedPrompt: firstResult.revised_prompt,

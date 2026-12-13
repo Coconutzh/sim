@@ -66,11 +66,40 @@ describe('generateImageWithProvider', () => {
     process.env = originalEnv
   })
 
+  it('recognizes JPEG bytes returned by Ark instead of labelling them PNG', async () => {
+    const bytes = Buffer.from('ffd8ffe0', 'hex')
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: [{ b64_json: bytes.toString('base64') }] }),
+    })
+    const { generateImageWithProvider } = await import('@/lib/generated-media/image/providers')
+    const result = await generateImageWithProvider({
+      model: 'jimeng-4.0',
+      prompt: 'Product',
+      aspectRatio: '1:1',
+    })
+    expect(result.mimeType).toBe('image/jpeg')
+    expect(result.buffer).toEqual(bytes)
+  })
+
+  it('does not expose an Ark account number or silently change the billed model', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 403,
+      json: async () => ({ error: { message: 'Your account 123 has not activated the model' } }),
+    })
+    const { generateImageWithProvider } = await import('@/lib/generated-media/image/providers')
+    await expect(
+      generateImageWithProvider({ model: 'jimeng-4.5', prompt: 'Product', aspectRatio: '1:1' })
+    ).rejects.toThrow('该即梦模型未开通或暂不可用，请切换其他图片模型或联系管理员。')
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+  })
+
   it('calls Ark image generation with the full Seedream model id', async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
-        data: [{ b64_json: Buffer.from('fake-image').toString('base64') }],
+        data: [{ b64_json: Buffer.from('89504e470d0a1a0a', 'hex').toString('base64') }],
       }),
     }) as typeof fetch
 
@@ -94,7 +123,7 @@ describe('generateImageWithProvider', () => {
 
     const requestInit = vi.mocked(global.fetch).mock.calls[0]?.[1] as RequestInit
     expect(JSON.parse(String(requestInit.body))).toMatchObject({
-      model: 'doubao-seedream-4-5-251128',
+      model: 'doubao-seedream-5-0-pro-260628',
       prompt: 'A bright poster image',
       size: '2560x1440',
       response_format: 'b64_json',
@@ -106,7 +135,7 @@ describe('generateImageWithProvider', () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
-        data: [{ b64_json: Buffer.from('fake-image').toString('base64') }],
+        data: [{ b64_json: Buffer.from('89504e470d0a1a0a', 'hex').toString('base64') }],
       }),
     }) as typeof fetch
 
@@ -133,7 +162,7 @@ describe('generateImageWithProvider', () => {
 
     const requestInit = vi.mocked(global.fetch).mock.calls[0]?.[1] as RequestInit
     expect(JSON.parse(String(requestInit.body))).toMatchObject({
-      model: 'doubao-seedream-4-5-251128',
+      model: 'doubao-seedream-5-0-pro-260628',
       prompt: 'Use this product as reference',
       size: '2048x2048',
       response_format: 'b64_json',
@@ -145,7 +174,7 @@ describe('generateImageWithProvider', () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
-        data: [{ b64_json: Buffer.from('fake-image').toString('base64') }],
+        data: [{ b64_json: Buffer.from('89504e470d0a1a0a', 'hex').toString('base64') }],
       }),
     }) as typeof fetch
 
@@ -182,7 +211,7 @@ describe('generateImageWithProvider', () => {
 
     const requestInit = vi.mocked(global.fetch).mock.calls[0]?.[1] as RequestInit
     expect(JSON.parse(String(requestInit.body))).toMatchObject({
-      model: 'doubao-seedream-4-0-250828',
+      model: 'doubao-seedream-4-0-20260415',
       prompt: 'Blend both references\n\nKeep the same palette',
       size: '2304x1728',
       response_format: 'b64_json',
