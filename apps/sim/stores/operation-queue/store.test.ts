@@ -128,6 +128,27 @@ describe('operation queue room gating', () => {
     ).toBeUndefined()
   })
 
+  it('retains the common base while coalescing offline edits and replaying them', () => {
+    const send = vi.fn()
+    for (const [base, value] of [
+      ['start', 'one'],
+      ['one', 'two'],
+    ]) {
+      useOperationQueueStore.getState().addToQueue({
+        id: value,
+        workflowId: 'w',
+        userId: 'u',
+        operation: {
+          operation: 'subblock-update',
+          target: 'subblock',
+          payload: { blockId: 'b', subblockId: 'contentHtml', expectedValue: base, value },
+        },
+      })
+    }
+    registerEmitFunctions(vi.fn(), send, vi.fn(), 'w')
+    expect(send).toHaveBeenCalledWith('b', 'contentHtml', 'two', 'two', 'w', 'start')
+  })
+
   it('coalesces pending subblock updates to the latest value for the same field', () => {
     useOperationQueueStore.getState().addToQueue({
       id: 'op-1',

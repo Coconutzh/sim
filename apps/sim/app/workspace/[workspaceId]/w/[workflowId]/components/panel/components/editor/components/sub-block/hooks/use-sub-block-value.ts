@@ -33,7 +33,7 @@ export function useSubBlockValue<T = any>(
   subBlockId: string,
   triggerWorkflowUpdate = false,
   options?: UseSubBlockValueOptions
-): readonly [T | null, (value: T) => void] {
+): readonly [T | null, (value: T, expectedHtml?: string) => void] {
   const { isStreaming = false, onStreamingEnd } = options || {}
 
   const { collaborativeSetSubblockValue } = useCollaborativeWorkflow()
@@ -109,8 +109,8 @@ export function useSubBlockValue<T = any>(
 
   // Emit the value to socket/DB and update local store
   const emitValue = useCallback(
-    (value: T) => {
-      collaborativeSetSubblockValue(blockId, subBlockId, value)
+    (value: T, expectedHtml?: string) => {
+      collaborativeSetSubblockValue(blockId, subBlockId, value, { expectedHtml })
       lastEmittedValueRef.current = value
     },
     [blockId, subBlockId, collaborativeSetSubblockValue]
@@ -130,7 +130,7 @@ export function useSubBlockValue<T = any>(
 
   // Hook to set a value in the subblock store
   const setValue = useCallback(
-    (newValue: T) => {
+    (newValue: T, expectedHtml?: string) => {
       // Don't allow updates when showing the baseline snapshot (readonly preview)
       if (isBaselineView) {
         logger.debug('Ignoring setValue while viewing baseline diff', { blockId, subBlockId })
@@ -180,7 +180,7 @@ export function useSubBlockValue<T = any>(
         }
 
         // Emit immediately; the client queue coalesces same-key ops and the server debounces
-        emitValue(valueCopy)
+        emitValue(valueCopy, expectedHtml)
 
         if (triggerWorkflowUpdate) {
           useWorkflowStore.getState().triggerUpdate()

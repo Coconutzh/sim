@@ -1120,7 +1120,7 @@ function TextContentCard({
   referencedNodes: Record<string, PromptContextReferencedNode>
   onAddReference: () => void
   onRemoveReference: (reference: ContentReferenceRecord) => void
-  onChangeHtml: (value: string) => void
+  onChangeHtml: (value: string, expectedHtml?: string) => void
   onChangeBlockStyle: (value: string) => void
   onChangeBackgroundColor: (value: string) => void
   onChangeFontSize: (value: number) => void
@@ -1202,8 +1202,14 @@ function TextContentCard({
     }
   }, [html, isEditing])
 
+  const editBase = useRef<string | null>(null)
   useEffect(() => {
-    if (!isEditing || !editorRef.current) return
+    if (!isEditing) {
+      editBase.current = null
+      return
+    }
+    if (!editorRef.current || editBase.current !== null) return
+    editBase.current = html
     editorRef.current.innerHTML = html
     editorRef.current.focus()
     const selection = window.getSelection()
@@ -1218,7 +1224,10 @@ function TextContentCard({
   const syncDraftFromEditor = useCallback(() => {
     const nextHtml = normalizeContentHtml(editorRef.current?.innerHTML ?? DEFAULT_TEXT_HTML)
     setDraftHtml(nextHtml)
-    onChangeHtml(nextHtml)
+    if (nextHtml !== editBase.current) {
+      onChangeHtml(nextHtml, editBase.current ?? undefined)
+      editBase.current = nextHtml
+    }
     return nextHtml
   }, [onChangeHtml])
 
@@ -6657,8 +6666,8 @@ export const ContentBlock = memo(function ContentBlock({
             referencedNodes={referencedNodes}
             onAddReference={() => startExistingReferenceSelection()}
             onRemoveReference={removeReferenceAndEdges}
-            onChangeHtml={(value) => {
-              if (!data.isPreview) setContentHtmlValue(value)
+            onChangeHtml={(value, expectedHtml) => {
+              if (!data.isPreview) setContentHtmlValue(value, expectedHtml)
             }}
             onChangeBlockStyle={(value) => {
               if (!data.isPreview) setBlockStyleValue(value)

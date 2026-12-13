@@ -5,6 +5,7 @@ import { SUBBLOCK_OPERATIONS } from '@sim/realtime-protocol/constants'
 import { assertWorkflowMutable, WorkflowLockedError } from '@sim/workflow-authz'
 import { isWorkflowBlockProtected } from '@sim/workflow-types/workflow'
 import { and, eq } from 'drizzle-orm'
+import { resolveContentEdit } from '@/handlers/content-edit'
 import type { AuthenticatedSocket } from '@/middleware/auth'
 import { checkRolePermission } from '@/middleware/permissions'
 import type { IRoomManager } from '@/rooms'
@@ -15,8 +16,14 @@ const logger = createLogger('SubblocksHandlers')
 const DEBOUNCE_INTERVAL_MS = 25
 
 type PendingSubblock = {
-  latest: { blockId: string; subblockId: string; value: any; timestamp: number }
-  timeout: NodeJS.Timeout
+  latest: {
+    blockId: string
+    subblockId: string
+    value: any
+    timestamp: number
+    expectedValue?: string | null
+  }
+  timeout?: NodeJS.Timeout
   // Map operationId -> socketId to emit confirmations/failures to correct clients
   opToSocket: Map<string, string>
 }
@@ -178,6 +185,19 @@ export function setupSubblocksHandlers(socket: AuthenticatedSocket, roomManager:
       // Update user activity
       await roomManager.updateUserActivity(workflowId, socket.id, { lastActivity: Date.now() })
 
+      /** Text snapshots have independent bases and must never supersede another writer in the debounce map. */
+      if (subblockId === 'contentHtml') {
+        await flushSubblockUpdate(
+          workflowId,
+          {
+            latest: { blockId, subblockId, value, timestamp, expectedValue: data.expectedValue },
+            opToSocket: new Map(operationId ? [[operationId, socket.id]] : []),
+          },
+          roomManager
+        )
+        return
+      }
+
       // Server-side debounce/coalesce by workflowId+blockId+subblockId
       const debouncedKey = `${workflowId}:${blockId}:${subblockId}`
       const existing = pendingSubblockUpdates.get(debouncedKey)
@@ -233,7 +253,9 @@ async function flushSubblockUpdate(
   pending: PendingSubblock,
   roomManager: IRoomManager
 ) {
-  const { blockId, subblockId, value, timestamp } = pending.latest
+  const { blockId, subblockId, timestamp, expectedValue } = pending.latest
+  let value = pending.latest.value
+  let merge: string | undefined
   const io = roomManager.io
 
   try {
@@ -274,6 +296,12 @@ async function flushSubblockUpdate(
     let updateSuccessful = false
     let blockLocked = false
     await db.transaction(async (tx) => {
+      /** Serialize read/modify/write of the entire JSON column, including concurrent sibling edits. */
+      await tx
+        .select({ id: workflowBlocks.id })
+        .from(workflowBlocks)
+        .where(and(eq(workflowBlocks.id, blockId), eq(workflowBlocks.workflowId, workflowId)))
+        .for('update')
       const allBlocks = await tx
         .select({
           id: workflowBlocks.id,
@@ -302,6 +330,11 @@ async function flushSubblockUpdate(
       }
 
       const subBlocks = (block.subBlocks as any) || {}
+      if (subblockId === 'contentHtml') {
+        const edit = resolveContentEdit(expectedValue, subBlocks[subblockId]?.value, value)
+        value = edit.value
+        merge = edit.merge
+      }
       if (!subBlocks[subblockId]) {
         subBlocks[subblockId] = { id: subblockId, type: 'unknown', value }
       } else {
@@ -318,8 +351,9 @@ async function flushSubblockUpdate(
 
     if (updateSuccessful) {
       // Broadcast to room excluding all senders (works cross-pod via Redis adapter)
-      const senderSocketIds = [...pending.opToSocket.values()]
+      const senderSocketIds = value === pending.latest.value ? [...pending.opToSocket.values()] : []
       const broadcastPayload = {
+        merge,
         workflowId,
         blockId,
         subblockId,

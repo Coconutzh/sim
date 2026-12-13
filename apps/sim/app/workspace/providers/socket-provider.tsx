@@ -14,6 +14,7 @@ import { createLogger } from '@sim/logger'
 import { generateId } from '@sim/utils/id'
 import { useParams } from 'next/navigation'
 import type { Socket } from 'socket.io-client'
+import { toast } from '@/components/emcn'
 import { getSocketUrl } from '@/lib/core/utils/urls'
 import {
   type SocketJoinCommand,
@@ -81,7 +82,8 @@ interface SocketContextType {
     subblockId: string,
     value: any,
     operationId: string | undefined,
-    workflowId: string
+    workflowId: string,
+    expectedValue?: string | null
   ) => void
   emitVariableUpdate: (
     variableId: string,
@@ -529,6 +531,15 @@ export function SocketProvider({ children, user }: SocketProviderProps) {
         })
 
         socketInstance.on('subblock-update', (data) => {
+          if (data.merge && data.workflowId === currentWorkflowIdRef.current) {
+            toast({
+              message:
+                data.merge === 'conflict'
+                  ? '检测到编辑冲突，两个版本已保留在文本节点中，请核对。'
+                  : '已合并同一文本节点的并发修改，请核对。',
+              duration: 6500,
+            })
+          }
           eventHandlers.current.subblockUpdate?.(data)
         })
 
@@ -867,7 +878,8 @@ export function SocketProvider({ children, user }: SocketProviderProps) {
       subblockId: string,
       value: any,
       operationId: string | undefined,
-      workflowId: string
+      workflowId: string,
+      expectedValue?: string | null
     ) => {
       if (
         !socket ||
@@ -890,6 +902,7 @@ export function SocketProvider({ children, user }: SocketProviderProps) {
         return
       }
       socket.emit('subblock-update', {
+        expectedValue,
         workflowId,
         blockId,
         subblockId,

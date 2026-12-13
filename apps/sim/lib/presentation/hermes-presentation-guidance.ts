@@ -30,6 +30,7 @@ export function buildSimPresentationHermesGuidance(): string {
     '- Page count priority: user prompt explicit page count, referenced content with clear page structure, PPT node manual setting, then Hermes automatic judgment. If all are unclear, choose 6-8 pages for normal decks.',
     '- Do not require the user to choose a stylePreset. Infer the closest style from user intent, audience, source material, and codex-ppt references. Explicit user style requests override inference.',
     '- Before generating images, produce a slide outline with page index, slide purpose, text policy, visible text if any, layout, visual idea, and speaker/story role.',
+    '- On a partial failure, retry with the same projectDir and unchanged slide prompts. Completed pages are reused. Set force=true only for an explicit redraw of the requested pages.',
     '- For SIM PPT jobs, the image backend is fixed: use sim_presentation_generate_slide_images, backed by codex-ppt scripts/image_gen.py with Evolink gpt-image-2. Do not use built-in image generation or ask the user to choose a backend.',
     '- Then call sim_presentation_assemble_deck and sim_presentation_artifact_upload. Return the final PPTX artifact, optional cover image, manifest, selectedStyle, styleBrief, and backend metadata.',
     '',

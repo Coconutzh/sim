@@ -36,6 +36,7 @@ import {
   type OrganizationBillingApiResponse,
 } from '@/lib/api/contracts/subscription'
 import { client } from '@/lib/auth/auth-client'
+import { isOrganizationsEnabled } from '@/lib/core/config/feature-flags'
 import { isEnterprise, isPaid, isTeam } from '@/lib/billing/plan-helpers'
 import { hasPaidSubscriptionStatus } from '@/lib/billing/subscriptions/utils'
 import { workspaceCredentialKeys } from '@/hooks/queries/credentials'
@@ -143,6 +144,7 @@ export function useOrganizationRoster(orgId: string | undefined | null) {
  * Note: better-auth client does not support AbortSignal, so signal is accepted but not forwarded
  */
 async function fetchOrganizations(_signal?: AbortSignal) {
+  if (!isOrganizationsEnabled) return { organizations: [], activeOrganization: null }
   const [orgsResponse, activeOrgResponse] = await Promise.all([
     client.organization.list(),
     client.organization.getFullOrganization(),
@@ -169,6 +171,7 @@ export function useOrganizations() {
  * Fetch a specific organization by ID
  */
 async function fetchOrganization(_signal?: AbortSignal) {
+  if (!isOrganizationsEnabled) return null
   const response = await client.organization.getFullOrganization()
   return response.data
 }
@@ -180,7 +183,7 @@ export function useOrganization(orgId: string) {
   return useQuery({
     queryKey: organizationKeys.detail(orgId),
     queryFn: ({ signal }) => fetchOrganization(signal),
-    enabled: !!orgId,
+    enabled: isOrganizationsEnabled && !!orgId,
     staleTime: 30 * 1000,
     placeholderData: keepPreviousData,
   })

@@ -52,7 +52,8 @@ let emitSubblockUpdate:
       subblockId: string,
       value: any,
       operationId: string | undefined,
-      workflowId: string
+      workflowId: string,
+      expectedValue?: string | null
     ) => void)
   | null = null
 let emitVariableUpdate:
@@ -256,7 +257,8 @@ export function registerEmitFunctions(
     subblockId: string,
     value: any,
     operationId: string | undefined,
-    workflowId: string
+    workflowId: string,
+    expectedValue?: string | null
   ) => void,
   variableEmit: (
     variableId: string,
@@ -396,6 +398,13 @@ export const useOperationQueueStore = create<OperationQueueState>((set, get) => 
     })
 
     const droppedOperations = state.operations.filter((op) => shouldDropPendingOperation(op))
+    const first = droppedOperations[0]?.operation.payload
+    if (first?.subblockId === 'contentHtml' && first.expectedValue !== undefined) {
+      queuedOp.operation = {
+        ...queuedOp.operation,
+        payload: { ...queuedOp.operation.payload, expectedValue: first.expectedValue },
+      }
+    }
     droppedOperations.forEach((op) => clearOperationTimers(op.id))
 
     set((state) => ({
@@ -577,7 +586,8 @@ export const useOperationQueueStore = create<OperationQueueState>((set, get) => 
           payload.subblockId,
           payload.value,
           nextOperation.id,
-          nextOperation.workflowId
+          nextOperation.workflowId,
+          payload.expectedValue
         )
       }
     } else if (op === 'variable-update' && target === 'variable') {

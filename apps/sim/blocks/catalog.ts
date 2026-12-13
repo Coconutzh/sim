@@ -12,8 +12,8 @@ export const blockCatalog: Record<string, BlockCatalogEntry> = Object.fromEntrie
   Object.entries(ALL_BLOCK_CATALOG).filter(([blockType]) => isBlockEnabled(blockType))
 )
 
-export function normalizeBlockType(type: string): string {
-  return type.replace(/-/g, '_')
+export function normalizeBlockType(type: unknown): string {
+  return typeof type === 'string' ? type.replace(/-/g, '_') : ''
 }
 
 export function stripBlockVersionSuffix(type: string): string {
@@ -47,6 +47,7 @@ export function getLatestVersionBlockCatalog(
 
 export function resolveCatalogBlockType(type: string): string {
   const normalized = normalizeBlockType(type)
+  if (!normalized) return ''
   if (blockCatalog[normalized] || ALL_BLOCK_CATALOG[normalized]) {
     return normalized
   }

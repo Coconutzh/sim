@@ -1352,7 +1352,12 @@ export function useCollaborativeWorkflow() {
   )
 
   const collaborativeSetSubblockValue = useCallback(
-    (blockId: string, subblockId: string, value: any, options?: { _visited?: Set<string> }) => {
+    (
+      blockId: string,
+      subblockId: string,
+      value: any,
+      options?: { _visited?: Set<string>; expectedHtml?: string }
+    ) => {
       if (isApplyingRemoteChange.current) return
 
       if (isBaselineDiffView) {
@@ -1360,6 +1365,10 @@ export function useCollaborativeWorkflow() {
         return
       }
 
+      const base =
+        subblockId === 'contentHtml'
+          ? (options?.expectedHtml ?? useSubBlockStore.getState().getValue(blockId, subblockId))
+          : undefined
       // ALWAYS update local store first for immediate UI feedback
       useSubBlockStore.getState().setValue(blockId, subblockId, value)
       useWorkflowStore.getState().syncDynamicHandleSubblockValue(blockId, subblockId, value)
@@ -1372,7 +1381,7 @@ export function useCollaborativeWorkflow() {
           operation: {
             operation: SUBBLOCK_OPERATIONS.UPDATE,
             target: OPERATION_TARGETS.SUBBLOCK,
-            payload: { blockId, subblockId, value },
+            payload: { blockId, subblockId, value, expectedValue: base },
           },
           workflowId: activeWorkflowId,
           userId: session?.user?.id || 'unknown',
