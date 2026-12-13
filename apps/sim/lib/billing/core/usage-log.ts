@@ -4,6 +4,7 @@ import { createLogger } from '@sim/logger'
 import { toError } from '@sim/utils/errors'
 import { generateId } from '@sim/utils/id'
 import { and, desc, eq, gte, inArray, isNull, lte, or, type SQL, sql } from 'drizzle-orm'
+import { combinedUsage } from '@/lib/billing/core/settled-usage'
 import { isBillingEnabled } from '@/lib/core/config/feature-flags'
 
 const logger = createLogger('UsageLog')
@@ -233,6 +234,7 @@ export async function getUserUsageLogs(
   } = options
 
   try {
+    const usageLog = combinedUsage()
     const conditions = [eq(usageLog.userId, userId)]
 
     if (source) {
@@ -265,12 +267,12 @@ export async function getUserUsageLogs(
       const cursorLog = await db
         .select({ createdAt: usageLog.createdAt })
         .from(usageLog)
-        .where(eq(usageLog.id, cursor))
+        .where(and(...conditions, eq(usageLog.id, cursor)))
         .limit(1)
 
       if (cursorLog.length > 0) {
         conditions.push(
-          sql`(${usageLog.createdAt} < ${cursorLog[0].createdAt} OR (${usageLog.createdAt} = ${cursorLog[0].createdAt} AND ${usageLog.id} < ${cursor}))`
+          sql`(${usageLog.createdAt}, ${usageLog.id}) < (select created_at, id from ${usageLog} where id = ${cursor})`
         )
       }
     }

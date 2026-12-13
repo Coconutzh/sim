@@ -16,6 +16,13 @@ const {
   mockGeneratePresentationForCanvasNode: vi.fn(),
 }))
 
+vi.mock('next/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('next/server')>()),
+  after: (run: () => Promise<void>) => {
+    void run()
+  },
+}))
+
 vi.mock('@/lib/auth/hybrid', () => ({
   checkSessionOrInternalAuth: mockCheckSessionOrInternalAuth,
 }))
@@ -142,6 +149,22 @@ describe('POST /api/content-canvas/presentations/generate', () => {
         traceId: 'trace-1',
       })
     )
+  })
+
+  it('acknowledges a reservation and joins duplicate requests without a second generation', async () => {
+    let finish!: () => void
+    mockGeneratePresentationForCanvasNode.mockImplementationOnce(({ onReserved }) => {
+      onReserved()
+      return new Promise<void>((resolve) => {
+        finish = resolve
+      })
+    })
+    const a = await POST(buildRequest(validBody()))
+    const b = await POST(buildRequest(validBody()))
+    expect([a.status, b.status]).toEqual([202, 202])
+    expect(await b.json()).toMatchObject({ presentationStatus: 'pending' })
+    expect(mockGeneratePresentationForCanvasNode).toHaveBeenCalledTimes(1)
+    finish()
   })
 
   it('rejects users without workflow write access', async () => {

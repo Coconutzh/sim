@@ -5,7 +5,7 @@ import {
   authorizeWorkflowByWorkspacePermission,
   WorkflowLockedError,
 } from '@sim/workflow-authz'
-import { type NextRequest, NextResponse } from 'next/server'
+import { after, type NextRequest, NextResponse } from 'next/server'
 import {
   type GenerateContentCanvasPresentationResponse,
   generateContentCanvasPresentationContract,
@@ -20,6 +20,20 @@ export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
 const logger = createLogger('ContentCanvasPresentationGenerateAPI')
+
+/** Coalesce retries on a node until the server has persisted the terminal status. */
+const active = new Map<string, Promise<NextResponse>>()
+
+function pending(nodeId: string) {
+  return NextResponse.json(
+    {
+      success: true,
+      nodeId,
+      presentationStatus: 'pending',
+    } satisfies GenerateContentCanvasPresentationResponse,
+    { status: 202 }
+  )
+}
 
 function errorStatus(error: unknown): number {
   if (error instanceof HermesClientError) {
@@ -65,7 +79,18 @@ export const POST = withRouteHandler(async (request: NextRequest) => {
 
   try {
     await assertWorkflowMutable(workflowId)
-    const result = await generatePresentationForCanvasNode({
+    const key = JSON.stringify([workflowId, nodeId])
+    const existing = active.get(key)
+    if (existing) {
+      await existing
+      return pending(nodeId)
+    }
+    let ready!: () => void
+    const reserved = new Promise<null>((resolve) => {
+      ready = () => resolve(null)
+    })
+    const generation = generatePresentationForCanvasNode({
+      onReserved: ready,
       userId: auth.userId,
       workspaceId,
       workflowId,
@@ -76,18 +101,32 @@ export const POST = withRouteHandler(async (request: NextRequest) => {
       traceId: request.headers.get('x-trace-id') ?? `presentation:${workflowId}:${nodeId}`,
     })
 
-    return NextResponse.json(
-      {
-        success: true,
-        answer: result.answer,
-        nodeId,
-        presentationStatus: 'complete',
-        presentationArtifact: result.artifact,
-        file: result.artifact.pptxFile,
-        hermesResponseId: result.hermesResult.id,
-      } satisfies GenerateContentCanvasPresentationResponse,
-      { status: 200 }
-    )
+    const acknowledged = Promise.race([generation, reserved]).then((result) => {
+      if (!result) return pending(nodeId)
+      return NextResponse.json(
+        {
+          success: true,
+          answer: result.answer,
+          nodeId,
+          presentationStatus: 'complete',
+          presentationArtifact: result.artifact,
+          file: result.artifact.pptxFile,
+          hermesResponseId: result.hermesResult.id,
+        } satisfies GenerateContentCanvasPresentationResponse,
+        { status: 200 }
+      )
+    })
+    active.set(key, acknowledged)
+    const completed = generation
+      .catch((error: unknown) => {
+        logger.error('PPT task failed', { workflowId, nodeId, error: toError(error).message })
+      })
+      .finally(() => {
+        active.delete(key)
+      })
+    const reply = await acknowledged
+    if (reply.status === 202) after(() => completed)
+    return reply
   } catch (error) {
     const err = toError(error)
     const status = errorStatus(error)

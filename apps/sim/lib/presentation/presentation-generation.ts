@@ -481,6 +481,7 @@ function buildHermesPresentationInstructions(): string {
   return [
     'You are Hermes running a SIM presentation generation job.',
     buildSimPresentationHermesGuidance(),
+    'Do not invent company details, dates, statistics, sources, prices, performance metrics, certifications or product specifications. Omit missing data or explicitly label assumptions. Preserve product appearance across slides.',
     'For this node-triggered job, proceed through planning, style selection, slide image generation, assembly, and artifact upload in one run unless an input explicitly requests a review-only plan.',
     'After assembling the deck, call sim_presentation_artifact_upload with title, projectDir, pptxPath, optional coverImagePath, optional outlinePath, optional speechPath, final slideCount, selectedStyle, styleBrief, imageBackend, imageProvider, imageModel, imageBaseUrl, and targetNodeId.',
     'Do not expose local filesystem paths to the user. The final answer should summarize the uploaded SIM artifact.',
@@ -702,15 +703,17 @@ export async function generatePresentationForCanvasNode(params: {
   slideCountMode?: PresentationSlideCountMode
   traceId: string
   signal?: AbortSignal
+  onReserved?: () => void
 }): Promise<PresentationNodeGenerationResult> {
   const context = await loadPresentationGenerationContext(params)
   const creditOperationId = generateId()
   const estimatedSlideCount =
     context.slideCountPreference.mode === 'manual'
-      ? context.slideCountPreference.count ?? DEFAULT_PRESENTATION_SLIDE_COUNT
+      ? (context.slideCountPreference.count ?? DEFAULT_PRESENTATION_SLIDE_COUNT)
       : DEFAULT_PRESENTATION_SLIDE_COUNT
   const estimatedCredits =
-    getMediaCreditQuote({ capability: 'presentation', modelId: 'gpt-image-2' }) * estimatedSlideCount
+    getMediaCreditQuote({ capability: 'presentation', modelId: 'gpt-image-2' }) *
+    estimatedSlideCount
 
   await updatePresentationNodeState({
     workflowId: params.workflowId,
@@ -742,6 +745,7 @@ export async function generatePresentationForCanvasNode(params: {
         nodeId: params.nodeId,
       },
     })
+    params.onReserved?.()
     const hermesResult = await callHermesResponse({
       instructions: buildHermesPresentationInstructions(),
       input: buildHermesPresentationInput({
@@ -789,7 +793,12 @@ export async function generatePresentationForCanvasNode(params: {
 
     /** Older Hermes deployments omit the operation ID on upload. Wallet settlement is idempotent. */
     const actualSlides = artifact.manifest.slideCount
-    if (!actualSlides || !Number.isInteger(actualSlides) || actualSlides < 1 || actualSlides > estimatedSlideCount) {
+    if (
+      !actualSlides ||
+      !Number.isInteger(actualSlides) ||
+      actualSlides < 1 ||
+      actualSlides > estimatedSlideCount
+    ) {
       throw new Error('Invalid or unauthorized slide count in uploaded PPT manifest')
     }
     await settleCredits({

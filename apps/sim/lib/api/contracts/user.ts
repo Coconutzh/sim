@@ -238,7 +238,7 @@ export const unsubscribePostContract = defineRouteContract({
 })
 
 export const usageLogsQuerySchema = z.object({
-  source: z.enum(['workflow', 'wand', 'copilot']).optional(),
+  source: z.enum(['workflow', 'wand', 'copilot', 'media']).optional(),
   workspaceId: z.string().optional(),
   period: z.enum(['1d', '7d', '30d', 'all']).optional().default('30d'),
   limit: z.coerce.number().min(1).max(100).optional().default(50),

@@ -29,6 +29,29 @@ function resetExecutorEnv() {
 }
 
 describe('content-canvas text executor', () => {
+  it('reports a busy Flash model without substituting another model', async () => {
+    process.env.CONTENT_TEXT_GLM_API_KEY = 'glm-key'
+    const busy = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      headers: new Headers({ 'retry-after': '30' }),
+      json: async () => ({ error: { code: '1305' } }),
+    })
+    vi.stubGlobal('fetch', busy)
+    const { generateContentCanvasText, CanvasModelBusyError } = await import(
+      '@/lib/content-canvas/text-executor'
+    )
+    await expect(
+      generateContentCanvasText({
+        workspaceId: 'ws',
+        model: 'glm-4.7-flash',
+        systemPrompt: '',
+        prompt: 'hello',
+      })
+    ).rejects.toBeInstanceOf(CanvasModelBusyError)
+    expect(busy).toHaveBeenCalledTimes(1)
+  })
+
   beforeEach(() => {
     vi.resetModules()
     vi.clearAllMocks()

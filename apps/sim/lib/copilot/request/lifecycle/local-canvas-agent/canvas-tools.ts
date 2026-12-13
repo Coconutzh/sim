@@ -38,6 +38,7 @@ import {
   DEFAULT_AUDIO_MODEL,
   DEFAULT_AUDIO_PARAMETERS,
 } from '@/lib/generated-media/audio/audio-generation-utils'
+import { generateTurnImage, imageTurnKey } from '@/lib/hermes/image-turn'
 import { generateWorkspaceImageFromPrompt } from '@/lib/generated-media/image/image-generation-service'
 import type {
   ImageAspectRatioValue,
@@ -1023,15 +1024,22 @@ async function generateNodeOutput(context: LocalAgentContext, nodeId: string) {
       'aiAspectRatio',
       'auto'
     ) as ImageAspectRatioValue
-    const result = await generateWorkspaceImageFromPrompt({
-      workspaceId: context.workspaceId,
-      userId: context.userId,
-      model,
-      prompt,
-      aspectRatio,
-      referenceContext: buildGenerationReferenceContext(node, snapshot),
-      abortSignal: context.options.abortSignal,
-    })
+    const key = imageTurnKey(
+      context.userId,
+      context.workflowId,
+      context.streamContext.requestId ?? ''
+    )
+    const result = await generateTurnImage(key, nodeId, () =>
+      generateWorkspaceImageFromPrompt({
+        workspaceId: context.workspaceId,
+        userId: context.userId,
+        model,
+        prompt,
+        aspectRatio,
+        referenceContext: buildGenerationReferenceContext(node, snapshot),
+        abortSignal: context.options.abortSignal,
+      })
+    )
     throwIfAborted(context)
     const file = normalizeGeneratedFileForWriteback(result.file)
     await updateNodeAfterGeneration({ context, nodeId, fields: { file } })

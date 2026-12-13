@@ -551,7 +551,9 @@ export function removeContentReference(
   )
 }
 
+/** A frame input edge can also point from video to image. Only capture nodes derive frames. */
 export function inferContentReferencesFromCanvas(params: {
+  generationKind?: string | null
   targetBlockId: string
   targetVariant: ContentNodeVariant
   model: string
@@ -581,7 +583,11 @@ export function inferContentReferencesFromCanvas(params: {
 
     if (edge.target === params.targetBlockId) {
       const sourceVariant = params.resolveVariant(edge.source)
-      if (params.targetVariant === 'image' && sourceVariant === 'video') {
+      if (
+        params.targetVariant === 'image' &&
+        sourceVariant === 'video' &&
+        params.generationKind === 'video_frame_capture'
+      ) {
         inferred.push({
           sourceBlockId: edge.source,
           sourceVariant,

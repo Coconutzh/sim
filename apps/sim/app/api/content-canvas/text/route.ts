@@ -4,7 +4,7 @@ import { generateContentCanvasTextContract } from '@/lib/api/contracts/content-c
 import { parseRequest } from '@/lib/api/server'
 import { checkSessionOrInternalAuth } from '@/lib/auth/hybrid'
 import { getContentCanvasModel } from '@/lib/content-canvas/model-catalog'
-import { generateContentCanvasText } from '@/lib/content-canvas/text-executor'
+import { CanvasModelBusyError, generateContentCanvasText } from '@/lib/content-canvas/text-executor'
 import { withRouteHandler } from '@/lib/core/utils/with-route-handler'
 import { checkWorkspaceAccess } from '@/lib/workspaces/permissions/utils'
 
@@ -29,14 +29,28 @@ export const POST = withRouteHandler(async (request: NextRequest) => {
     return NextResponse.json({ error: 'Unsupported text model' }, { status: 400 })
   }
 
-  const content = await generateContentCanvasText({
-    workspaceId: parsed.data.body.workspaceId,
-    model: parsed.data.body.model,
-    systemPrompt: buildTextNodeAiSystemPrompt(),
-    prompt: parsed.data.body.prompt,
-    referenceContextText: parsed.data.body.referenceContextText,
-    referenceImages: parsed.data.body.referenceImages,
-  })
+  try {
+    const content = await generateContentCanvasText({
+      abortSignal: request.signal,
+      workspaceId: parsed.data.body.workspaceId,
+      model: parsed.data.body.model,
+      systemPrompt: buildTextNodeAiSystemPrompt(),
+      prompt: parsed.data.body.prompt,
+      referenceContextText: parsed.data.body.referenceContextText,
+      referenceImages: parsed.data.body.referenceImages,
+    })
 
-  return NextResponse.json({ content })
+    return NextResponse.json({ content })
+  } catch (error) {
+    if (error instanceof CanvasModelBusyError) {
+      return NextResponse.json(
+        { error: error.message, code: 'MODEL_BUSY' },
+        {
+          status: 429,
+          headers: { 'Retry-After': '15' },
+        }
+      )
+    }
+    throw error
+  }
 })

@@ -5,7 +5,6 @@ import {
   organization,
   platformModelServiceConfig,
   platformProviderApiKey,
-  usageLog,
   user,
   userStats,
   workgroup,
@@ -14,6 +13,7 @@ import {
 import { createLogger } from '@sim/logger'
 import { generateShortId } from '@sim/utils/id'
 import { and, count, desc, eq, gte, ilike, lte, ne, or, type SQL, sql } from 'drizzle-orm'
+import { combinedUsage } from '@/lib/billing/core/settled-usage'
 import { recordAdminConsoleAudit } from '@/lib/admin/audit'
 import type {
   AdminConsoleCreateProviderKeyBody,
@@ -1005,9 +1005,10 @@ export async function getAdminConsoleUsage(params: {
   startDate?: string
   endDate?: string
 }) {
+  const usageLog = combinedUsage()
   const conditions: SQL[] = []
   if (params.userId) conditions.push(eq(usageLog.userId, params.userId))
-  if (params.source) conditions.push(eq(usageLog.source, params.source as never))
+  if (params.source) conditions.push(eq(usageLog.source, params.source))
   if (params.workspaceId) conditions.push(eq(usageLog.workspaceId, params.workspaceId))
   if (params.providerId) conditions.push(ilike(usageLog.description, `%${params.providerId}%`))
   if (params.startDate) conditions.push(gte(usageLog.createdAt, new Date(params.startDate)))
@@ -1036,7 +1037,7 @@ export async function getAdminConsoleUsage(params: {
         .from(usageLog)
         .leftJoin(user, eq(user.id, usageLog.userId))
         .where(where)
-        .orderBy(desc(usageLog.createdAt))
+        .orderBy(desc(usageLog.createdAt), desc(usageLog.id))
         .limit(params.limit)
         .offset(params.offset),
       db

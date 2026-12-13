@@ -1,6 +1,8 @@
 import { db } from '@sim/db'
 import { workspace } from '@sim/db/schema'
 import { createLogger } from '@sim/logger'
+import { generateId } from '@sim/utils/id'
+import { beginImageTurn, imageTurnKey } from '@/lib/hermes/image-turn'
 import { toError } from '@sim/utils/errors'
 import { eq } from 'drizzle-orm'
 import { env, isTruthy } from '@/lib/core/config/env'
@@ -105,6 +107,8 @@ function buildSimHermesSystemPrompt(): string {
     'After sim_presentation_artifact_upload succeeds, use SIM canvas task tools to update the target presentation node with presentationStatus=complete, presentationArtifact, file=pptxFile, and any manifest metadata. Never expose Hermes local filesystem paths to the user.',
     'Only call sim_canvas_apply_pending after the user explicitly confirms a delete/clear operation and you can pass the exact pendingActionId returned by SIM.',
     'Use sim_canvas_agent_run compile_patch only as an advanced fallback when no v2 canvas task type can express the operation.',
+    'Before marking a campaign complete, verify that each requested media node has an actual output file. A draft or script alone is not a finished poster or video. When arranging columns, account for rendered media heights and allow at least 500 canvas units per row unless the user specifies otherwise.',
+    'Within a single request, generate each requested image node only once. Re-read successful files after a partial failure and retry only missing outputs within the user limit. Report actual tool failures. Never invent prices, product specifications or performance claims.',
     'Never say a canvas mutation was executed when SIM returned a proposal, confirmation requirement, verification failure, or error.',
     'Do not answer current-canvas questions from memory, project assumptions, or general SIM product knowledge.',
     'When the user provides http(s) URLs and asks to read, summarize, analyze, compare, extract, or use webpage/article/paper content, call web_extract before answering.',
@@ -202,13 +206,19 @@ function canvasTurnInput(params: HermesSimAgentParams): HermesResponseInput {
   const text = params.message
   const guidance: string[] = []
   if (/规划|方案|调整需求|改需求|replan|revise the plan/i.test(text)) {
-    guidance.push('调整之前的方案时，先逐项核对历史用户要求的节点类型和数量。只改用户明确变更的部分，未变更的数量必须继承，不能把多个文案合并为一个。仅要求规划时不要执行。执行时每个文案节点写入完整独立正文，使用 references 关联素材。')
+    guidance.push(
+      '调整之前的方案时，先逐项核对历史用户要求的节点类型和数量。只改用户明确变更的部分，未变更的数量必须继承，不能把多个文案合并为一个。仅要求规划时不要执行。执行时每个文案节点写入完整独立正文，使用 references 关联素材。'
+    )
   }
   if (/文案|每个|分别|逐个|改成|改为|修改主题|rewrite|copywriting/i.test(text)) {
-    guidance.push('如果本轮是为画布已有的各项撰写或修改内容，先 sim_canvas_query 找到原节点，再用 sim_canvas_task_propose 的 updates 数组逐个写入 {nodeId, content:{text:"完整正文"}}。保留未要求修改的正文。改主题时保留文案体裁和原有字数要求，不能只写标题。写后回读核对。仅聊天、征求建议、规划或不要求执行时不写入。')
+    guidance.push(
+      '如果本轮是为画布已有的各项撰写或修改内容，先 sim_canvas_query 找到原节点，再用 sim_canvas_task_propose 的 updates 数组逐个写入 {nodeId, content:{text:"完整正文"}}。保留未要求修改的正文。改主题时保留文案体裁和原有字数要求，不能只写标题。写后回读核对。仅聊天、征求建议、规划或不要求执行时不写入。'
+    )
   }
   if (/排[列版]|布局|下方|上方|下面|水平|垂直|横向|纵向|layout|arrange/i.test(text)) {
-    guidance.push('明确指定相对位置时使用 arrange_nodes 的 absolute placements，逐一核对最终坐标。整理布局时继承此前仍有效的上下、左右和分组约束，不要用默认网格覆盖。')
+    guidance.push(
+      '明确指定相对位置时使用 arrange_nodes 的 absolute placements，逐一核对最终坐标。整理布局时继承此前仍有效的上下、左右和分组约束，不要用默认网格覆盖。'
+    )
   }
   if (!guidance.length) return text
   return ['[SIM 画布上下文，遵循用户本轮指令]', ...guidance, '[用户原文]', text].join('\n')
@@ -217,6 +227,22 @@ function canvasTurnInput(params: HermesSimAgentParams): HermesResponseInput {
 export async function callHermesSimAgent(
   params: HermesSimAgentParams
 ): Promise<HermesChatCompletionResult> {
+  if (!params.workflowId) return runSimTurn(params)
+  const traceId = params.traceId || generateId()
+  const turn = beginImageTurn(
+    imageTurnKey(params.userId, params.workflowId, traceId),
+    params.message
+  )
+  try {
+    const response = await runSimTurn({ ...params, traceId })
+    const summary = turn.summary()
+    return summary ? { ...response, content: [response.content, summary].join('\n\n') } : response
+  } finally {
+    turn.finish()
+  }
+}
+
+async function runSimTurn(params: HermesSimAgentParams): Promise<HermesChatCompletionResult> {
   const organizationId = await resolveOrganizationId(params)
   const scopedParams = organizationId ? { ...params, organizationId } : params
   const conversationScope = getHermesConversationMetadataScope(scopedParams)

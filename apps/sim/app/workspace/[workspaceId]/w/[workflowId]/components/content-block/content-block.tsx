@@ -46,6 +46,7 @@ import {
 import { useParams, useRouter } from 'next/navigation'
 import { Handle, type NodeProps, Position, useReactFlow, useViewport } from 'reactflow'
 import { Button, Input, toast } from '@/components/emcn'
+import { getWorkflowNormalizedStateContract } from '@/lib/api/contracts/workflows'
 import { requestJson } from '@/lib/api/client/request'
 import type { ContentCanvasModelAvailabilitySnapshot } from '@/lib/api/contracts/content-canvas'
 import type { ImageOutpaintAspectRatio } from '@/lib/api/contracts/media-images'
@@ -1759,7 +1760,7 @@ function PresentationContentCard({
           ) : isGenerating ? (
             <div className='flex flex-col items-center gap-3 text-[var(--text-secondary)]'>
               <Loader2 className='h-7 w-7 animate-spin text-[var(--brand-secondary)]' />
-              <span className='font-medium text-sm'>正在生成 PPT...</span>
+              <span className='font-medium text-sm'>PPT 正在后台生成，可离开画布后再查看</span>
             </div>
           ) : status === 'error' ? (
             <div className='max-w-[300px] px-6 text-center text-[var(--text-error)] text-xs'>
@@ -3721,6 +3722,71 @@ export const ContentBlock = memo(function ContentBlock({
     !data.isEmbedded &&
     (resolvedVariant === 'text' ? showcasePlainText.length > 0 : showcaseAttachments.length > 0)
 
+  /** Resume polling persisted state after a reload. Never retry a paid POST on a transport error. */
+  useEffect(() => {
+    const workflowId = activeWorkflowId || params.workflowId
+    if (
+      !workflowId ||
+      data.isPreview ||
+      data.isEmbedded ||
+      resolvedVariant !== 'presentation' ||
+      resolvedPresentationStatus !== 'pending' ||
+      generatePresentation.isPending
+    )
+      return
+    const controller = new AbortController()
+    const { signal } = controller
+    let timer: ReturnType<typeof setTimeout>
+    const poll = async () => {
+      try {
+        const state = await requestJson(getWorkflowNormalizedStateContract, {
+          params: { id: workflowId },
+          signal,
+        })
+        if (signal.aborted) return
+        const fields = state.blocks[id]?.subBlocks
+        if (!fields) return
+        const status = fields.presentationStatus?.value
+        if (status === 'error') {
+          setPresentationErrorValue(String(fields.presentationError?.value || 'PPT 生成失败'))
+          setPresentationStatusValue('error')
+          return
+        }
+        if (status === 'complete') {
+          const artifact = normalizePresentationArtifact(fields.presentationArtifact?.value)
+          if (artifact?.pptxFile) {
+            setPresentationArtifactValue(artifact)
+            setFileValue(artifact.pptxFile)
+            setPresentationErrorValue(null)
+            setPresentationStatusValue('complete')
+            return
+          }
+        }
+      } catch {
+        if (signal.aborted) return
+      }
+      if (!signal.aborted) timer = setTimeout(poll, 5000)
+    }
+    timer = setTimeout(poll, 2500)
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+    }
+  }, [
+    activeWorkflowId,
+    params.workflowId,
+    id,
+    data.isPreview,
+    data.isEmbedded,
+    resolvedVariant,
+    resolvedPresentationStatus,
+    generatePresentation.isPending,
+    setPresentationArtifactValue,
+    setFileValue,
+    setPresentationStatusValue,
+    setPresentationErrorValue,
+  ])
+
   const generatePresentationFromNode = async () => {
     const sourceWorkflowId = activeWorkflowId || params.workflowId
     const prompt = resolvedPresentationPrompt.trim()
@@ -3750,6 +3816,10 @@ export const ContentBlock = memo(function ContentBlock({
           ? { slideCount: resolvedPresentationSlideCount }
           : {}),
       })
+      if (result.presentationStatus === 'pending') {
+        toast({ message: 'PPT 正在后台生成，可稍后回到此画布查看。', duration: 2600 })
+        return
+      }
       setPresentationStatusValue(result.presentationStatus)
       setPresentationErrorValue(null)
       setPresentationArtifactValue(result.presentationArtifact)
@@ -6126,9 +6196,30 @@ export const ContentBlock = memo(function ContentBlock({
   })
 
   useEffect(() => {
-    if (data.isPreview || data.isEmbedded || resolvedContentReferences.length > 0) return
+    if (data.isPreview || data.isEmbedded) return
+    if (resolvedContentReferences.length > 0) {
+      /** Repair only a reciprocal legacy first/last-frame loop, never a real captured frame. */
+      if (
+        canEditWorkflow &&
+        resolvedVariant === 'image' &&
+        resolvedGenerationKind !== 'video_frame_capture'
+      ) {
+        const clean = resolvedContentReferences.filter(
+          (ref) =>
+            ref.role !== 'video_frame_capture' ||
+            !getCurrentContentReferencesForBlock(ref.sourceBlockId).some(
+              (input) =>
+                input.sourceBlockId === id &&
+                (input.role === 'video_first_frame' || input.role === 'video_last_frame')
+            )
+        )
+        if (clean.length !== resolvedContentReferences.length) setContentReferencesValue(clean)
+      }
+      return
+    }
 
     const inferredReferences = inferContentReferencesFromCanvas({
+      generationKind: resolvedGenerationKind,
       targetBlockId: id,
       targetVariant: resolvedVariant,
       model: selectionModel,
@@ -6151,7 +6242,10 @@ export const ContentBlock = memo(function ContentBlock({
     id,
     resolveBlockFileKey,
     resolveBlockVariant,
-    resolvedContentReferences.length,
+    canEditWorkflow,
+    getCurrentContentReferencesForBlock,
+    resolvedGenerationKind,
+    resolvedContentReferences,
     resolvedVariant,
     resolvedVideoMedia,
     selectionModel,

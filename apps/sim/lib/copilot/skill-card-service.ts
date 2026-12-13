@@ -130,7 +130,10 @@ async function assertWorkgroupInOrganization(params: {
     .limit(1)
 
   assertFound(row, 'Workgroup not found')
-  assertAllowed(row.organizationId === params.organizationId, 'Workgroup must belong to organization')
+  assertAllowed(
+    row.organizationId === params.organizationId,
+    'Workgroup must belong to organization'
+  )
   return row
 }
 
@@ -139,7 +142,10 @@ function canManageCards(context: ActorCardContext, workgroupId: string | null): 
   return Boolean(workgroupId && context.adminWorkgroupIds.has(workgroupId))
 }
 
-function formatCard(row: CopilotSkillCardRow, workgroupById: Map<string, string>): CopilotSkillCard {
+function formatCard(
+  row: CopilotSkillCardRow,
+  workgroupById: Map<string, string>
+): CopilotSkillCard {
   const taskDraft =
     row.taskTitle || row.taskDescription || row.dueAtOffsetHours
       ? {
@@ -215,10 +221,12 @@ export async function listRuntimeCopilotSkillCards(params: {
   userId: string
   workspaceId: string
 }): Promise<CopilotSkillCard[]> {
-  const profile = await resolveAgentForWorkspace({
-    userId: params.userId,
-    workspaceId: params.workspaceId,
+  const profile = await resolveAgentForWorkspace(params).catch((error: unknown) => {
+    if (error instanceof Error && error.message === 'Workspace is not attached to a team')
+      return null
+    throw error
   })
+  if (!profile) return []
 
   const rows = await db
     .select()
@@ -255,7 +263,11 @@ export async function listOrganizationCopilotSkillCards(params: {
     .select()
     .from(copilotSkillCard)
     .where(and(...conditions))
-    .orderBy(asc(copilotSkillCard.agentCode), asc(copilotSkillCard.sortOrder), desc(copilotSkillCard.updatedAt))
+    .orderBy(
+      asc(copilotSkillCard.agentCode),
+      asc(copilotSkillCard.sortOrder),
+      desc(copilotSkillCard.updatedAt)
+    )
 
   return formatCards(rows)
 }
@@ -315,7 +327,13 @@ export async function updateCopilotSkillCard(params: {
   input: CardUpdateInput
 }): Promise<CopilotSkillCard> {
   const existing = assertFound(
-    (await db.select().from(copilotSkillCard).where(eq(copilotSkillCard.id, params.cardId)).limit(1))[0],
+    (
+      await db
+        .select()
+        .from(copilotSkillCard)
+        .where(eq(copilotSkillCard.id, params.cardId))
+        .limit(1)
+    )[0],
     'Copilot skill card not found'
   )
   const context = await getActorCardContext({
@@ -361,7 +379,13 @@ export async function deleteCopilotSkillCard(params: {
   cardId: string
 }): Promise<void> {
   const existing = assertFound(
-    (await db.select().from(copilotSkillCard).where(eq(copilotSkillCard.id, params.cardId)).limit(1))[0],
+    (
+      await db
+        .select()
+        .from(copilotSkillCard)
+        .where(eq(copilotSkillCard.id, params.cardId))
+        .limit(1)
+    )[0],
     'Copilot skill card not found'
   )
   const context = await getActorCardContext({

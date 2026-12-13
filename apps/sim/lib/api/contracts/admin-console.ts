@@ -290,6 +290,7 @@ export const adminConsoleUsageSourceSchema = z.enum([
   'mothership_block',
   'knowledge-base',
   'voice-input',
+  'media',
 ])
 
 const simpleJsonValueSchema = z.union([z.string(), z.number(), z.boolean(), z.null()])

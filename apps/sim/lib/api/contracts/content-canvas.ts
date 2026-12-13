@@ -101,15 +101,25 @@ export type ContentCanvasPresentationArtifact = z.output<
   typeof contentCanvasPresentationArtifactSchema
 >
 
-export const generateContentCanvasPresentationResponseSchema = z.object({
-  success: z.literal(true),
-  answer: z.string(),
-  nodeId: z.string(),
-  presentationStatus: z.literal('complete'),
-  presentationArtifact: contentCanvasPresentationArtifactSchema,
-  file: userFileSchema,
-  hermesResponseId: z.string().optional(),
-})
+export const generateContentCanvasPresentationResponseSchema = z.discriminatedUnion(
+  'presentationStatus',
+  [
+    z.object({
+      success: z.literal(true),
+      nodeId: z.string(),
+      presentationStatus: z.literal('pending'),
+    }),
+    z.object({
+      success: z.literal(true),
+      answer: z.string(),
+      nodeId: z.string(),
+      presentationStatus: z.literal('complete'),
+      presentationArtifact: contentCanvasPresentationArtifactSchema,
+      file: userFileSchema,
+      hermesResponseId: z.string().optional(),
+    }),
+  ]
+)
 export type GenerateContentCanvasPresentationResponse = z.output<
   typeof generateContentCanvasPresentationResponseSchema
 >
@@ -121,7 +131,7 @@ export const generateContentCanvasPresentationContract = defineRouteContract({
   response: {
     mode: 'json',
     schema: generateContentCanvasPresentationResponseSchema,
-    status: [200, 400, 401, 403, 404, 500, 503],
+    status: [200, 202, 400, 401, 403, 404, 500, 503],
   },
 })
 

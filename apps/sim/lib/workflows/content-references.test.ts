@@ -582,6 +582,19 @@ describe('content reference canvas reconciliation', () => {
       inferContentReferencesFromCanvas({
         targetBlockId: 'image-target',
         targetVariant: 'image',
+        model: 'jimeng-4.0',
+        edges,
+        candidateBlockIds: ['image-target', 'video-source'],
+        resolveVariant: (id) => (id === 'video-source' ? 'video' : 'image'),
+        resolveFileKey: () => null,
+      })
+    ).toEqual([])
+
+    expect(
+      inferContentReferencesFromCanvas({
+        targetBlockId: 'image-target',
+        targetVariant: 'image',
+        generationKind: 'video_frame_capture',
         model: 'gemini-3.1-flash-image-preview',
         edges,
         candidateBlockIds: ['image-target', 'video-source'],

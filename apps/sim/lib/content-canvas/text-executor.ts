@@ -3,6 +3,12 @@ import { executeProviderRequest } from '@/providers'
 import type { Message, ProviderRequest, ProviderResponse } from '@/providers/types'
 import { getProviderFromModel } from '@/providers/utils'
 
+export class CanvasModelBusyError extends Error {
+  constructor(model: string) {
+    super(`${model} 当前繁忙，请稍后重试或手动切换其他可用模型。`)
+  }
+}
+
 export interface ContentCanvasReferenceImage {
   mimeType: string
   data: string
@@ -278,37 +284,53 @@ export async function executeContentCanvasTextRequest(
     })
   }
 
-  const response = await fetch(`${service.baseUrl.replace(/\/$/, '')}/chat/completions`, {
-    method: 'POST',
-    signal: params.abortSignal,
-    headers: {
-      Authorization: `Bearer ${service.apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: params.model,
-      temperature: params.temperature,
-      max_tokens: params.maxTokens,
-      response_format: params.responseFormat
-        ? {
-            type: 'json_schema',
-            json_schema: {
-              name: params.responseFormat.name,
-              schema: params.responseFormat.schema,
-              strict: params.responseFormat.strict ?? true,
-            },
-          }
-        : undefined,
-      messages: buildCompatibleMessages({
-        systemPrompt: params.systemPrompt,
-        prompt: params.prompt,
-        referenceContextText: params.referenceContextText,
-        referenceImages: params.referenceImages,
+  const request = () =>
+    fetch(`${service.baseUrl.replace(/\/$/, '')}/chat/completions`, {
+      method: 'POST',
+      signal: params.abortSignal,
+      headers: {
+        Authorization: `Bearer ${service.apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: params.model,
+        temperature: params.temperature,
+        max_tokens: params.maxTokens,
+        response_format: params.responseFormat
+          ? {
+              type: 'json_schema',
+              json_schema: {
+                name: params.responseFormat.name,
+                schema: params.responseFormat.schema,
+                strict: params.responseFormat.strict ?? true,
+              },
+            }
+          : undefined,
+        messages: buildCompatibleMessages({
+          systemPrompt: params.systemPrompt,
+          prompt: params.prompt,
+          referenceContextText: params.referenceContextText,
+          referenceImages: params.referenceImages,
+        }),
       }),
-    }),
-  })
+    })
 
-  const payload = await response.json().catch(() => ({}))
+  let response = await request()
+  let payload = await response.json().catch(() => ({}))
+  if (
+    params.model === 'glm-4.7-flash' &&
+    response.status === 429 &&
+    String(payload?.error?.code) === '1305'
+  ) {
+    const wait = Number(response.headers?.get('retry-after') || 2)
+    if (Number.isFinite(wait) && wait >= 0 && wait <= 3) {
+      await new Promise((resolve) => setTimeout(resolve, Math.max(wait, 1) * 1000))
+      params.abortSignal?.throwIfAborted()
+      response = await request()
+      payload = await response.json().catch(() => ({}))
+    }
+    if (response.status === 429) throw new CanvasModelBusyError(params.model)
+  }
   if (!response.ok) {
     throw new Error(extractErrorMessage(payload) || 'Content canvas text request failed')
   }

@@ -5,6 +5,8 @@ import type {
   AudioGenerationParametersValue,
 } from '@/lib/generated-media/audio/audio-generation-utils'
 
+import { spokenChineseScript } from '@/lib/generated-media/audio/spoken-number'
+
 const logger = createLogger('GeneratedAudioProviders')
 const EVOLINK_POLL_INTERVAL_MS = 1500
 const SIMPLE_MODE_PROMPT_MAX_CHARS = 420
@@ -172,7 +174,11 @@ function buildEvolinkPayload({
     model,
     custom_mode: parameters.customMode,
     instrumental: parameters.instrumental,
-    prompt: promptWithContext,
+    prompt:
+      !parameters.instrumental &&
+      (parameters.customMode || /口播|配音|旁白|spoken[ -]?word/i.test(promptWithContext))
+        ? spokenChineseScript(promptWithContext)
+        : promptWithContext,
   }
 
   if (parameters.customMode) {

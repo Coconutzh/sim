@@ -1,5 +1,6 @@
 ﻿'use client'
 
+import { formatCredits } from '@/lib/billing/credits/conversion'
 import { useState } from 'react'
 import {
   Ban,
@@ -94,6 +95,7 @@ const USAGE_SOURCES = [
   'mothership_block',
   'knowledge-base',
   'voice-input',
+  'media',
 ] as const
 
 function formatMoney(value: number) {
@@ -236,7 +238,7 @@ function UsersPanel() {
                   {formatMoney(user.remainingUsage)}
                 </TableCell>
                 <TableCell className='whitespace-nowrap'>
-                  {formatMoney(user.creditBalance)}
+                  {user.creditBalance.toLocaleString()}
                 </TableCell>
                 <TableCell className='pr-4'>
                   <div className='flex flex-nowrap justify-end gap-1.5 whitespace-nowrap'>
@@ -398,7 +400,7 @@ function CreditsPanel() {
                 </span>
                 <span className='text-right text-caption'>
                   <span className='block'>额度 {formatMoney(user.currentUsageLimit)}</span>
-                  <span className='block'>积分 {formatMoney(user.creditBalance)}</span>
+                  <span className='block'>积分 {user.creditBalance.toLocaleString()}</span>
                 </span>
               </button>
             ))}
@@ -1021,7 +1023,7 @@ function UsagePanel() {
         description='按用户、provider、source、workspace 和时间范围查询使用明细。'
       />
       <div className='grid gap-3 md:grid-cols-4'>
-        <Metric label='总消耗' value={formatMoney(summary?.totalCost ?? 0)} />
+        <Metric label='总消耗（积分）' value={formatCredits(summary?.totalCost ?? 0)} />
         <Metric label='调用次数' value={(summary?.totalCount ?? 0).toString()} />
         <Metric label='Source 数' value={(summary?.bySource.length ?? 0).toString()} />
         <Metric label='Provider 数' value={(summary?.byProvider.length ?? 0).toString()} />
@@ -1119,7 +1121,7 @@ function UsagePanel() {
               <TableHead>Source</TableHead>
               <TableHead>描述</TableHead>
               <TableHead>Workspace</TableHead>
-              <TableHead className='text-right'>成本</TableHead>
+              <TableHead className='text-right'>折合积分</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -1130,7 +1132,7 @@ function UsagePanel() {
                 <TableCell>{log.source}</TableCell>
                 <TableCell>{log.description}</TableCell>
                 <TableCell>{log.workspaceId ?? '-'}</TableCell>
-                <TableCell className='text-right'>{formatMoney(log.cost)}</TableCell>
+                <TableCell className='text-right'>{formatCredits(log.cost)}</TableCell>
               </TableRow>
             ))}
           </TableBody>
