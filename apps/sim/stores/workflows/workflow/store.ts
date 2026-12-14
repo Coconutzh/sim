@@ -961,33 +961,28 @@ export const useWorkflowStore = create<WorkflowStore>()(
         // Note: Socket.IO handles real-time sync automatically
       },
 
-      updateBlockLayoutMetrics: (id: string, dimensions: { width: number; height: number }) => {
-        set((state) => {
-          const block = state.blocks[id]
-          if (!block) {
-            logger.warn(`Cannot update layout metrics: Block ${id} not found in workflow store`)
-            return state
+      updateBlockLayoutMetrics: (updates) => {
+        const current = get().blocks
+        let blocks = current
+        for (const [id, { width, height }] of updates) {
+          const block = current[id]
+          if (
+            !block ||
+            (block.height === height &&
+              block.layout?.measuredWidth === width &&
+              block.layout?.measuredHeight === height)
+          )
+            continue
+          if (blocks === current) blocks = { ...current }
+          blocks[id] = {
+            ...block,
+            height,
+            layout: { ...block.layout, measuredWidth: width, measuredHeight: height },
           }
-
-          return {
-            blocks: {
-              ...state.blocks,
-              [id]: {
-                ...block,
-                height: dimensions.height,
-                layout: {
-                  ...block.layout,
-                  measuredWidth: dimensions.width,
-                  measuredHeight: dimensions.height,
-                },
-              },
-            },
-            edges: [...state.edges],
-            loops: { ...state.loops },
-          }
-        })
+        }
+        if (blocks === current) return
+        set((state) => ({ blocks, edges: [...state.edges], loops: { ...state.loops } }))
         get().updateLastSaved()
-        // No sync needed for layout changes, just visual
       },
 
       updateLoopCount: (loopId: string, count: number) =>

@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react'
-import { useUpdateNodeInternals } from 'reactflow'
+import { useEffect } from 'react'
+import { useStoreApi, useUpdateNodeInternals } from 'reactflow'
 import { useWorkflowStore } from '@/stores/workflows/workflow/store'
 
 interface BlockDimensions {
@@ -12,6 +12,10 @@ interface UseBlockDimensionsOptions {
   calculateDimensions: () => BlockDimensions
   dependencies: React.DependencyList
 }
+
+// Each provider has a stable getState function. Flush sibling measurements
+// together, without sharing updates across simultaneous canvas instances.
+const pending = new WeakMap<object, Map<string, BlockDimensions>>()
 
 /**
  * Hook to manage deterministic block dimensions without ResizeObserver.
@@ -29,17 +33,25 @@ export function useBlockDimensions({
 }: UseBlockDimensionsOptions) {
   const updateNodeInternals = useUpdateNodeInternals()
   const updateBlockLayoutMetrics = useWorkflowStore((state) => state.updateBlockLayoutMetrics)
-  const previousDimensions = useRef<BlockDimensions | null>(null)
-
+  const { getState } = useStoreApi()
   useEffect(() => {
     const dimensions = calculateDimensions()
-    const previous = previousDimensions.current
-
-    if (!previous || previous.width !== dimensions.width || previous.height !== dimensions.height) {
-      previousDimensions.current = dimensions
-      updateBlockLayoutMetrics(blockId, dimensions)
-      updateNodeInternals(blockId)
+    let batch = pending.get(getState)
+    if (!batch) {
+      const updates = new Map<string, BlockDimensions>()
+      batch = updates
+      pending.set(getState, updates)
+      queueMicrotask(() => {
+        pending.delete(getState)
+        if (!updates.size) return
+        updateBlockLayoutMetrics(updates)
+        updateNodeInternals([...updates.keys()])
+      })
+    }
+    batch.set(blockId, dimensions)
+    return () => {
+      if (batch.get(blockId) === dimensions) batch.delete(blockId)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [blockId, updateBlockLayoutMetrics, updateNodeInternals, ...dependencies])
+  }, [blockId, getState, updateBlockLayoutMetrics, updateNodeInternals, ...dependencies])
 }

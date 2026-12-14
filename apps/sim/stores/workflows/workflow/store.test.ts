@@ -82,6 +82,22 @@ describe('workflow store', () => {
     })
   })
 
+  it('applies measured sizes together and skips removed or unchanged nodes', () => {
+    addBlock('a', 'text', 'A', { x: 0, y: 0 })
+    addBlock('b', 'text', 'B', { x: 0, y: 0 })
+    const sizes = new Map(
+      ['a', 'b', 'removed'].map((id, i) => [id, { width: 200 + i, height: 50 + i }] as const)
+    )
+    const apply = useWorkflowStore.getState().updateBlockLayoutMetrics
+    apply(sizes)
+    const { blocks } = useWorkflowStore.getState()
+    expect(blocks.a.layout?.measuredWidth).toBe(200)
+    expect(blocks.b.height).toBe(51)
+    expect(blocks.removed).toBeUndefined()
+    apply(sizes)
+    expect(useWorkflowStore.getState().blocks).toBe(blocks)
+  })
+
   describe('batchAddBlocks (via addBlock helper)', () => {
     it('should add a block with correct default properties', () => {
       addBlock('agent-1', 'agent', 'My Agent', { x: 100, y: 200 })

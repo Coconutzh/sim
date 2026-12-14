@@ -75,7 +75,9 @@ export interface WorkflowActions {
   setBlockCanonicalMode: (id: string, canonicalId: string, mode: 'basic' | 'advanced') => void
   syncDynamicHandleSubblockValue: (blockId: string, subblockId: string, value: unknown) => void
   setBlockTriggerMode: (id: string, triggerMode: boolean) => void
-  updateBlockLayoutMetrics: (id: string, dimensions: { width: number; height: number }) => void
+  updateBlockLayoutMetrics: (
+    updates: ReadonlyMap<string, { width: number; height: number }>
+  ) => void
   triggerUpdate: () => void
   updateLoopCount: (loopId: string, count: number) => void
   updateLoopType: (loopId: string, loopType: 'for' | 'forEach' | 'while' | 'doWhile') => void
