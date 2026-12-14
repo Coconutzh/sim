@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto'
 import { db } from '@sim/db'
-import { workflow, workflowBlocks } from '@sim/db/schema'
+import { idempotencyKey, workflow, workflowBlocks } from '@sim/db/schema'
 import { createLogger } from '@sim/logger'
 import { SUBBLOCK_OPERATIONS } from '@sim/realtime-protocol/constants'
 import { assertWorkflowMutable, WorkflowLockedError } from '@sim/workflow-authz'
@@ -16,6 +17,7 @@ const logger = createLogger('SubblocksHandlers')
 const DEBOUNCE_INTERVAL_MS = 25
 
 type PendingSubblock = {
+  receiptKey?: string
   latest: {
     blockId: string
     subblockId: string
@@ -190,6 +192,14 @@ export function setupSubblocksHandlers(socket: AuthenticatedSocket, roomManager:
         await flushSubblockUpdate(
           workflowId,
           {
+            receiptKey: operationId
+              ? 'canvas-edit:' +
+                createHash('sha256')
+                  .update(
+                    JSON.stringify([workflowId, blockId, subblockId, session.userId, operationId])
+                  )
+                  .digest('hex')
+              : undefined,
             latest: { blockId, subblockId, value, timestamp, expectedValue: data.expectedValue },
             opToSocket: new Map(operationId ? [[operationId, socket.id]] : []),
           },
@@ -295,6 +305,7 @@ async function flushSubblockUpdate(
 
     let updateSuccessful = false
     let blockLocked = false
+    let replay = false
     await db.transaction(async (tx) => {
       /** Serialize read/modify/write of the entire JSON column, including concurrent sibling edits. */
       await tx
@@ -331,7 +342,25 @@ async function flushSubblockUpdate(
 
       const subBlocks = (block.subBlocks as any) || {}
       if (subblockId === 'contentHtml') {
-        const edit = resolveContentEdit(expectedValue, subBlocks[subblockId]?.value, value)
+        /** Commit the receipt with the edit. A failed write must remain retryable across sockets. */
+        if (pending.receiptKey) {
+          const [receipt] = await tx
+            .insert(idempotencyKey)
+            .values({ key: pending.receiptKey, result: { applied: true } })
+            .onConflictDoNothing()
+            .returning({ key: idempotencyKey.key })
+          if (!receipt) {
+            replay = true
+            value = subBlocks[subblockId]?.value
+            return
+          }
+        }
+        const edit = resolveContentEdit(
+          expectedValue,
+          subBlocks[subblockId]?.value,
+          value,
+          !!pending.receiptKey
+        )
         value = edit.value
         merge = edit.merge
       }
@@ -349,7 +378,7 @@ async function flushSubblockUpdate(
       updateSuccessful = true
     })
 
-    if (updateSuccessful) {
+    if (updateSuccessful || replay) {
       // Broadcast to room excluding all senders (works cross-pod via Redis adapter)
       const senderSocketIds = value === pending.latest.value ? [...pending.opToSocket.values()] : []
       const broadcastPayload = {
@@ -360,7 +389,11 @@ async function flushSubblockUpdate(
         value,
         timestamp,
       }
-      if (senderSocketIds.length > 0) {
+      if (replay) {
+        pending.opToSocket.forEach((socketId) => {
+          io.to(socketId).emit('subblock-update', broadcastPayload)
+        })
+      } else if (senderSocketIds.length > 0) {
         io.to(workflowId).except(senderSocketIds).emit('subblock-update', broadcastPayload)
       } else {
         io.to(workflowId).emit('subblock-update', broadcastPayload)
@@ -375,9 +408,10 @@ async function flushSubblockUpdate(
       })
     } else if (blockLocked) {
       pending.opToSocket.forEach((socketId, opId) => {
-        io.to(socketId).emit('operation-confirmed', {
+        io.to(socketId).emit('operation-failed', {
           operationId: opId,
-          serverTimestamp: Date.now(),
+          error: 'Block is locked',
+          retryable: false,
         })
       })
     } else {

@@ -441,7 +441,7 @@ export const useOperationQueueStore = create<OperationQueueState>((set, get) => 
     get().processNextOperation()
   },
 
-  failOperation: (operationId: string, retryable = true) => {
+  failOperation: (operationId: string, retryable = true, lockedBlock = false) => {
     const state = get()
     const operation = state.operations.find((op) => op.id === operationId)
     if (!operation) {
@@ -453,6 +453,16 @@ export const useOperationQueueStore = create<OperationQueueState>((set, get) => 
     if (operationTimeout) {
       clearTimeout(operationTimeout)
       operationTimeouts.delete(operationId)
+    }
+
+    if (!retryable && lockedBlock) {
+      clearOperationTimers(operationId)
+      set((s) => ({
+        operations: s.operations.filter((op) => op.id !== operationId),
+        isProcessing: operation.status === 'processing' ? false : s.isProcessing,
+      }))
+      get().processNextOperation()
+      return
     }
 
     if (!retryable) {

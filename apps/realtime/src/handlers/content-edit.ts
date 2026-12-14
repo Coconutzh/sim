@@ -1,5 +1,10 @@
 /** Merge simple text appends without splicing HTML tags or attributes. */
-export function resolveContentEdit(base: unknown, stored: unknown, incoming: unknown) {
+export function resolveContentEdit(
+  base: unknown,
+  stored: unknown,
+  incoming: unknown,
+  hasReceipt = false
+) {
   const current = stored ?? ''
   if (
     base === undefined ||
@@ -24,7 +29,7 @@ export function resolveContentEdit(base: unknown, stored: unknown, incoming: unk
     const a = addition(current)
     const b = addition(incoming)
     if (a && b) {
-      if (a.endsWith(b)) return { value: current }
+      if (!hasReceipt && a.endsWith(b)) return { value: current }
       return { value: prefix + a + b + tail, merge: 'append' }
     }
   }

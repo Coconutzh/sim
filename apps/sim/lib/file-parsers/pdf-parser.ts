@@ -1,5 +1,6 @@
 import { readFile } from 'fs/promises'
 import { createLogger } from '@sim/logger'
+import { recognizeScannedPages } from '@/lib/file-parsers/pdf-ocr'
 import type { FileParseResult, FileParser } from '@/lib/file-parsers/types'
 
 const logger = createLogger('PdfParser')
@@ -34,7 +35,9 @@ export class PdfParser implements FileParser {
 
       const pdf = await getDocumentProxy(uint8Array)
 
-      const { totalPages, text } = await extractText(pdf, { mergePages: true })
+      const { totalPages, text: pages } = await extractText(pdf, { mergePages: false })
+      const { recognized, warning } = await recognizeScannedPages(dataBuffer, pages)
+      const text = pages.join('\n').replace(/\s+/g, ' ')
 
       logger.info('PDF parsed successfully, pages:', totalPages, 'text length:', text.length)
 
@@ -45,6 +48,10 @@ export class PdfParser implements FileParser {
         metadata: {
           pageCount: totalPages,
           source: 'unpdf',
+          ...(recognized.length
+            ? { extractionMethod: 'unpdf+tesseract', ocrPages: recognized }
+            : {}),
+          ...(warning ? { warning } : {}),
         },
       }
     } catch (error) {

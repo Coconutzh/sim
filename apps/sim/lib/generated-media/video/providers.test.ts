@@ -455,70 +455,85 @@ describe('generateVideoWithProvider', () => {
     expect(payload.parameters).not.toHaveProperty('audio')
   })
 
-  it('creates a Wan 2.6 image-to-video task with a single first-frame URL and audio enabled', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          output: {
-            task_id: 'task-26-i2v',
-            task_status: 'SUCCEEDED',
-            video_url: 'https://example.com/i2v.mp4',
-          },
-          request_id: 'req-create',
-        }),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        headers: new Headers({ 'content-type': 'video/mp4' }),
-        arrayBuffer: async () => Buffer.from('video-binary'),
-      })
+  it.each([
+    ['720P', 720],
+    ['1080P', 1080],
+    ['720P', 1080],
+  ] as const)(
+    'requests Wan 2.6 first-frame %s and checks returned tier %i',
+    async (resolution, tier) => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            usage: { SR: tier },
+            output: {
+              task_id: 'task-26-i2v',
+              task_status: 'SUCCEEDED',
+              video_url: 'https://example.com/i2v.mp4',
+            },
+            request_id: 'req-create',
+          }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          headers: new Headers({ 'content-type': 'video/mp4' }),
+          arrayBuffer: async () => Buffer.from('video-binary'),
+        })
 
-    vi.stubGlobal('fetch', fetchMock)
+      vi.stubGlobal('fetch', fetchMock)
 
-    const { generateVideoWithProvider } = await import('@/lib/generated-media/video/providers')
+      const { generateVideoWithProvider } = await import('@/lib/generated-media/video/providers')
 
-    await generateVideoWithProvider({
-      model: 'wan2.6-i2v-flash',
-      prompt: 'A cinematic drone rise over a frozen waterfall.',
-      media: [
-        {
-          type: 'first_frame',
-          file: {
-            id: 'frame-1',
-            name: 'first.png',
-            url: 'https://example.com/first.png',
-            key: 'workspace/first.png',
-          },
-        },
-      ],
-      parameters: {
-        aspectRatioPreset: '16:9',
-        resolution: '720P',
-        duration: 6,
-        promptExtend: true,
-        watermark: false,
-      },
-    })
-
-    const payload = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))
-    expect(payload).toMatchObject({
-      model: 'wan2.6-i2v-flash',
-      input: {
+      const result = generateVideoWithProvider({
+        model: 'wan2.6-i2v-flash',
         prompt: 'A cinematic drone rise over a frozen waterfall.',
-        img_url: 'https://example.com/first.png',
-      },
-      parameters: {
-        size: '1280*720',
-        duration: 6,
-        prompt_extend: true,
-        shot_type: 'single',
-        watermark: false,
-        audio: true,
-      },
-    })
-  })
+        media: [
+          {
+            type: 'first_frame',
+            file: {
+              id: 'frame-1',
+              name: 'first.png',
+              url: 'https://example.com/first.png',
+              key: 'workspace/first.png',
+            },
+          },
+        ],
+        parameters: {
+          aspectRatioPreset: '16:9',
+          resolution,
+          duration: 6,
+          promptExtend: true,
+          watermark: false,
+        },
+      })
+
+      if (resolution === `${tier}P`) {
+        await expect(result).resolves.toHaveProperty('providerModel', 'wan2.6-i2v-flash')
+      } else {
+        await expect(result).rejects.toThrow('分辨率与请求不符')
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+      }
+      const payload = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))
+      expect(payload.parameters).not.toHaveProperty('size')
+      expect(payload).toMatchObject({
+        model: 'wan2.6-i2v-flash',
+        input: {
+          prompt: 'A cinematic drone rise over a frozen waterfall.',
+          img_url: 'https://example.com/first.png',
+        },
+        parameters: {
+          resolution,
+          duration: 6,
+          prompt_extend: true,
+          shot_type: 'single',
+          watermark: false,
+          audio: true,
+        },
+      })
+    }
+  )
 
   it('converts a local Wan 2.6 first frame image to a base64 data URL', async () => {
     process.env = {

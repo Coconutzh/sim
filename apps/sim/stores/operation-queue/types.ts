@@ -20,7 +20,7 @@ export interface OperationQueueState {
 
   addToQueue: (operation: Omit<QueuedOperation, 'timestamp' | 'retryCount' | 'status'>) => void
   confirmOperation: (operationId: string) => void
-  failOperation: (operationId: string, retryable?: boolean) => void
+  failOperation: (operationId: string, retryable?: boolean, lockedBlock?: boolean) => void
   handleOperationTimeout: (operationId: string) => void
   processNextOperation: () => void
   hasPendingOperations: (workflowId: string) => boolean

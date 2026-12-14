@@ -43,6 +43,7 @@ export interface GeneratedVideoProviderResult {
 }
 
 interface DashScopeTaskPayload {
+  usage?: { SR?: number }
   output?: {
     task_id?: string
     task_status?: string
@@ -216,7 +217,7 @@ async function buildDashScopePayload({
       img_url: await resolveDashScopeImageInput(firstFrameFile),
     },
     parameters: {
-      size,
+      resolution: parameters.resolution,
       duration: parameters.duration,
       prompt_extend: parameters.promptExtend,
       shot_type: 'single',
@@ -334,6 +335,17 @@ export async function generateVideoWithProvider({
         )
       )
     }
+  }
+
+  const tier = latestPayload.usage?.SR
+  if (
+    model === 'wan2.6-i2v-flash' &&
+    tier != null &&
+    Number(tier) !== Number.parseInt(parameters.resolution, 10)
+  ) {
+    throw new Error(
+      `视频服务返回的分辨率与请求不符（请求 ${parameters.resolution}，返回 ${tier}P）`
+    )
   }
 
   const videoUrl = getVideoUrl(latestPayload)

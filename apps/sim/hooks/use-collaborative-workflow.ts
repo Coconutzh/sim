@@ -739,6 +739,20 @@ export function useCollaborativeWorkflow() {
       const { operationId, error, retryable } = data
       logger.warn('Operation failed', { operationId, error, retryable })
 
+      if (!retryable && error === 'Block is locked') {
+        const rejected = useOperationQueueStore
+          .getState()
+          .operations.find((op) => op.id === operationId)
+        if (!rejected) return
+        failOperation(operationId, false, true)
+        useNotificationStore.getState().addNotification({
+          level: 'error',
+          workflowId: rejected.workflowId,
+          message: '节点或所在分组已锁定，本次修改未保存。请先复制需要保留的内容，再刷新画布。',
+          action: { type: 'refresh', message: '刷新画布' },
+        })
+        return
+      }
       failOperation(operationId, retryable)
     }
 

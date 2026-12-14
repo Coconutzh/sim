@@ -243,6 +243,38 @@ describe('generateWorkspaceVideoFromPrompt', () => {
     )
   })
 
+  it('releases the same reservation without uploading when the returned video tier differs', async () => {
+    mockGenerateVideoWithProvider.mockRejectedValueOnce(new Error('视频服务返回的分辨率与请求不符'))
+    await expect(
+      generateWorkspaceVideoFromPrompt({
+        workspaceId: 'ws-1',
+        userId: 'user-1',
+        model: 'wan2.6-i2v-flash',
+        prompt: 'Prompt',
+        media: [
+          {
+            type: 'first_frame',
+            file: { name: 'source.png', url: 'https://example.com/source.png', type: 'image/png' },
+          },
+        ],
+        parameters: {
+          aspectRatioPreset: '16:9',
+          resolution: '720P',
+          duration: 5,
+          promptExtend: true,
+          watermark: false,
+        },
+      })
+    ).rejects.toThrow('分辨率与请求不符')
+    expect(mockReserveCredits).toHaveBeenCalledTimes(1)
+    expect(mockReleaseCredits).toHaveBeenCalledTimes(1)
+    expect(mockReleaseCredits.mock.calls[0][0].operationId).toBe(
+      mockReserveCredits.mock.calls[0][0].operationId
+    )
+    expect(mockSettleCredits).not.toHaveBeenCalled()
+    expect(mockUploadWorkspaceFile).not.toHaveBeenCalled()
+  })
+
   it('rejects an internal frame that does not belong to the requested workspace', async () => {
     mockResolveMediaEditWorkspaceFile.mockResolvedValue(null)
 

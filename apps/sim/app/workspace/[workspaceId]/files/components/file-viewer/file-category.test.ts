@@ -17,6 +17,15 @@ vi.mock('@/lib/uploads/utils/file-utils', () => ({
 import { resolveFileCategory } from './file-category'
 
 describe('resolveFileCategory — MIME type routing', () => {
+  it.each([
+    null,
+    'application/octet-stream',
+    'application/jsonl',
+    'application/x-jsonlines',
+    'text/jsonl',
+  ])('opens newline-delimited JSON as text (%s)', (mime) => {
+    expect(resolveFileCategory(mime, '星环 项目资料.JSONL')).toBe('text-editable')
+  })
   describe('text-editable', () => {
     it.each([
       'text/plain',

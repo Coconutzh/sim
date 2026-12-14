@@ -46,6 +46,26 @@ describe('operation queue room gating', () => {
     registerEmitFunctions(vi.fn(), vi.fn(), vi.fn(), null)
   })
 
+  it('drops only the rejected locked edit without switching the editor offline', () => {
+    const queue = useOperationQueueStore.getState()
+    for (const id of ['locked', 'other']) {
+      queue.addToQueue({
+        id,
+        workflowId: 'w',
+        userId: 'u',
+        operation: {
+          operation: 'subblock-update',
+          target: 'subblock',
+          payload: { blockId: id, subblockId: 'contentHtml', value: 'edit' },
+        },
+      })
+    }
+    queue.failOperation('locked', false, true)
+    const state = useOperationQueueStore.getState()
+    expect(state.operations.map((op) => op.id)).toEqual(['other'])
+    expect(state.hasOperationError).toBe(false)
+  })
+
   it('does not process workflow operations while no workflow is registered', () => {
     const workflowEmit = vi.fn()
     registerEmitFunctions(workflowEmit, vi.fn(), vi.fn(), null)

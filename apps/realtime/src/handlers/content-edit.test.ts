@@ -13,6 +13,11 @@ describe('concurrent canvas text', () => {
     expect(edit).toEqual({ value: '<p>原稿 ' + a + ' ' + b + '</p>', merge: 'append' })
     expect(resolveContentEdit(base, edit.value, incoming).value).toBe(edit.value)
   })
+  it('preserves distinct operations even when one append ends in the other', () => {
+    expect(resolveContentEdit(base, '<p>原稿 HAPPY DAY</p>', '<p>原稿 DAY</p>', true).value).toBe(
+      '<p>原稿 HAPPY DAY DAY</p>'
+    )
+  })
   it('preserves both versions if a replacement or rich markup conflicts', () => {
     const a = '<p>甲</p>'
     const b = '<p><strong>乙</strong></p>'
