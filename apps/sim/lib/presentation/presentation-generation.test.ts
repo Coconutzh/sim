@@ -11,16 +11,14 @@ const {
   mockReleaseCredits,
   mockReserveCredits,
   mockSettleCredits,
-} = vi.hoisted(
-  () => ({
-    mockCallHermesResponse: vi.fn(),
-    mockDbUpdate: vi.fn(),
-    mockLoadWorkflowFromNormalizedTables: vi.fn(),
-    mockReleaseCredits: vi.fn(),
-    mockReserveCredits: vi.fn(),
-    mockSettleCredits: vi.fn(),
-  })
-)
+} = vi.hoisted(() => ({
+  mockCallHermesResponse: vi.fn(),
+  mockDbUpdate: vi.fn(),
+  mockLoadWorkflowFromNormalizedTables: vi.fn(),
+  mockReleaseCredits: vi.fn(),
+  mockReserveCredits: vi.fn(),
+  mockSettleCredits: vi.fn(),
+}))
 
 function createUpdateChain() {
   const chain: {
@@ -257,11 +255,13 @@ describe('generatePresentationForCanvasNode', () => {
 
     const hermesInput = mockCallHermesResponse.mock.calls[0]?.[0]?.input
     expect(hermesInput).toEqual(expect.any(String))
-    expect(mockSettleCredits).toHaveBeenCalledWith(expect.objectContaining({
-      operationId: mockReserveCredits.mock.calls[0][0].operationId,
-      consumedCredits: 18,
-      userId: 'user-1',
-    }))
+    expect(mockSettleCredits).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operationId: mockReserveCredits.mock.calls[0][0].operationId,
+        consumedCredits: 18,
+        userId: 'user-1',
+      })
+    )
     expect(hermesInput).toContain('PRIMARY CONTENT TEXT POLICY')
     expect(hermesInput).toContain('VISIBLE TEXT TO RENDER EXACTLY')
     expect(hermesInput).toContain('presentationRole=primary_content')
@@ -347,18 +347,15 @@ describe('rebuildPresentationAsEditable', () => {
 
     const instructions = mockCallHermesResponse.mock.calls[0]?.[0]?.instructions as string
     expect(instructions).toContain('operation=page_prompt')
-    expect(instructions).toContain(
-      'runtime binds dispatch and record to the internal worker identity'
-    )
-    expect(instructions).toContain('do not invent agentId or promptFile')
+    expect(instructions).toContain('call start_pages once with the suggested pageIds')
+    expect(instructions).toContain('exact executionIds and waitSeconds until terminal=true')
+    expect(instructions).toContain('Never reconcile active jobs')
     expect(instructions).toContain(
       'page_prompt internally creates and waits for the delegated page worker'
     )
-    expect(instructions).toContain(
-      'never call operation=dispatch, operation=record, or delegate_task'
-    )
-    expect(instructions).toContain('Do not call delegate_task for local mode')
-    expect(instructions).toContain('call operation=next again')
+    expect(instructions).toContain('Never call dispatch, record or delegate_task')
+    expect(instructions).toContain('After each terminal batch call next')
+    expect(instructions).toContain('Stop on blocked pages')
   })
 
   it('surfaces the structured editable runtime failure instead of a missing upload error', async () => {

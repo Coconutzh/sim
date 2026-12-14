@@ -11,7 +11,7 @@ import {
   posthogServerMock,
   schemaMock,
 } from '@sim/testing'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const {
   mockGetWorkspaceInvitePolicy,
@@ -115,6 +115,10 @@ import { POST } from '@/app/api/workspaces/invitations/batch/route'
 import { GET } from './route'
 
 describe('POST /api/workspaces/invitations/batch', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     mockDbResults.value = []
@@ -375,7 +379,25 @@ describe('POST /api/workspaces/invitations/batch', () => {
     )
   })
 
+  it('persists an in-app invitation without sending email', async () => {
+    vi.stubEnv('INVITATION_DELIVERY_MODE', 'in_app')
+    mockDbResults.value = [[]]
+    const response = await POST(
+      createMockRequest('POST', {
+        workspaceId: 'workspace-1',
+        invitations: [{ email: 'member@example.com', permission: 'read' }],
+      })
+    )
+    expect(await response.json()).toMatchObject({
+      success: true,
+      successful: ['member@example.com'],
+    })
+    expect(mockCreatePendingInvitation).toHaveBeenCalledTimes(1)
+    expect(mockSendInvitationEmail).not.toHaveBeenCalled()
+  })
+
   it('creates a unified workspace invitation for a grandfathered workspace', async () => {
+    vi.stubEnv('INVITATION_DELIVERY_MODE', 'email')
     mockGetWorkspaceWithOwner.mockResolvedValueOnce({
       id: 'workspace-1',
       name: 'Grandfathered Workspace',
@@ -469,6 +491,7 @@ describe('POST /api/workspaces/invitations/batch', () => {
   })
 
   it('creates multiple workspace invitations in one batch request', async () => {
+    vi.stubEnv('INVITATION_DELIVERY_MODE', 'email')
     mockDbResults.value = [[], []]
     mockCreatePendingInvitation
       .mockResolvedValueOnce({
@@ -503,6 +526,7 @@ describe('POST /api/workspaces/invitations/batch', () => {
   })
 
   it('rolls back the unified invitation when email delivery fails', async () => {
+    vi.stubEnv('INVITATION_DELIVERY_MODE', 'email')
     mockGetWorkspaceWithOwner.mockResolvedValueOnce({
       id: 'workspace-1',
       name: 'Org Workspace',
