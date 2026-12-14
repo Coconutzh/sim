@@ -50,6 +50,9 @@ const logger = createLogger('CollaborativeWorkflow')
 export function useCollaborativeWorkflow() {
   const queryClient = useQueryClient()
   const undoRedo = useUndoRedo()
+  // The wrapper object changes on each render. Canvas actions must depend only
+  // on the individual memoized recorders to avoid invalidating every node.
+  const { recordBatchAddBlocks, recordAddEdge, recordBatchRemoveEdges } = undoRedo
   const undoRedoRef = useRef(undoRedo)
   const isUndoRedoInProgress = useRef(false)
   const lastDiffOperationId = useRef<string | null>(null)
@@ -1301,12 +1304,12 @@ export function useCollaborativeWorkflow() {
       useWorkflowStore.getState().batchAddEdges(newEdges, { skipValidation: true })
 
       if (!options?.skipUndoRedo) {
-        newEdges.forEach((edge) => undoRedo.recordAddEdge(edge.id))
+        newEdges.forEach((edge) => recordAddEdge(edge.id))
       }
 
       return true
     },
-    [isBaselineDiffView, addToQueue, activeWorkflowId, session?.user?.id, undoRedo]
+    [isBaselineDiffView, addToQueue, activeWorkflowId, session?.user?.id, recordAddEdge]
   )
 
   const collaborativeBatchRemoveEdges = useCallback(
@@ -1358,13 +1361,13 @@ export function useCollaborativeWorkflow() {
       useWorkflowStore.getState().batchRemoveEdges(validEdgeIds)
 
       if (!options?.skipUndoRedo && edgeSnapshots.length > 0) {
-        undoRedo.recordBatchRemoveEdges(edgeSnapshots)
+        recordBatchRemoveEdges(edgeSnapshots)
       }
 
       logger.info('Batch removed edges', { count: validEdgeIds.length })
       return true
     },
-    [isBaselineDiffView, addToQueue, activeWorkflowId, session, undoRedo]
+    [isBaselineDiffView, addToQueue, activeWorkflowId, session?.user?.id, recordBatchRemoveEdges]
   )
 
   const collaborativeSetSubblockValue = useCallback(
@@ -1902,12 +1905,12 @@ export function useCollaborativeWorkflow() {
       })
 
       if (!options?.skipUndoRedo) {
-        undoRedo.recordBatchAddBlocks(blocks, validEdges, subBlockValues)
+        recordBatchAddBlocks(blocks, validEdges, subBlockValues)
       }
 
       return true
     },
-    [addToQueue, activeWorkflowId, session?.user?.id, isBaselineDiffView, undoRedo]
+    [addToQueue, activeWorkflowId, session?.user?.id, isBaselineDiffView, recordBatchAddBlocks]
   )
 
   const collaborativeBatchRemoveBlocks = useCallback(
