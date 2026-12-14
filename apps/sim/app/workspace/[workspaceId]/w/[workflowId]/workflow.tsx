@@ -131,6 +131,7 @@ import {
   usePersonalWorkspace,
   useTeamWorkspace,
 } from '@/hooks/queries/collaboration'
+import { useContentCanvasModelAvailability } from '@/hooks/queries/content-canvas'
 import { useWorkspaceEnvironment } from '@/hooks/queries/environment'
 import { useFolderMap } from '@/hooks/queries/folders'
 import { useAutoConnect, useSnapToGridSize } from '@/hooks/queries/general-settings'
@@ -161,6 +162,7 @@ import { useSubBlockStore } from '@/stores/workflows/subblock/store'
 import { getUniqueBlockName, prepareBlockState } from '@/stores/workflows/utils'
 import { useWorkflowStore } from '@/stores/workflows/workflow/store'
 import type { BlockState } from '@/stores/workflows/workflow/types'
+import { CanvasBindingsContext } from './components/content-block/canvas-context'
 
 /** Lazy-loaded components for non-critical UI that can load after initial render */
 const LazyChat = lazy(() =>
@@ -1088,7 +1090,27 @@ const WorkflowContent = React.memo(
       collaborativeSetSubblockValue,
       undo,
       redo,
+      collaborativeUpdateBlockName,
     } = useCollaborativeWorkflow()
+    const modelAvailability = useContentCanvasModelAvailability(workspaceId)
+    const canvasBindings = useMemo(
+      () => ({
+        collaborativeBatchAddBlocks,
+        collaborativeBatchRemoveEdges,
+        collaborativeBatchAddEdges,
+        collaborativeSetSubblockValue,
+        collaborativeUpdateBlockName,
+        modelAvailability,
+      }),
+      [
+        collaborativeBatchAddBlocks,
+        collaborativeBatchRemoveEdges,
+        collaborativeBatchAddEdges,
+        collaborativeSetSubblockValue,
+        collaborativeUpdateBlockName,
+        modelAvailability,
+      ]
+    )
 
     useEffect(() => {
       if (isWorkflowReady && effectivePermissions.canEdit && !embedded && userId !== 'unknown') {
@@ -5585,116 +5607,118 @@ const WorkflowContent = React.memo(
 
             {isWorkflowReady && (
               <>
-                <ReactFlow
-                  nodes={nodesForRender}
-                  edges={edgesWithSelection}
-                  onNodesChange={onNodesChange}
-                  onEdgesChange={onEdgesChange}
-                  onConnect={!embedded && effectivePermissions.canEdit ? onConnect : undefined}
-                  onConnectStart={
-                    !embedded && effectivePermissions.canEdit ? onConnectStart : undefined
-                  }
-                  onConnectEnd={
-                    !embedded && effectivePermissions.canEdit ? onConnectEnd : undefined
-                  }
-                  nodeTypes={nodeTypesForRender}
-                  edgeTypes={edgeTypesForRender}
-                  onMouseDown={handleCanvasMouseDown}
-                  onDrop={
-                    effectivePermissions.canEdit
-                      ? onDrop
-                      : workflowReadOnly || workflowTrackReadOnly
-                        ? onDropLocked
-                        : undefined
-                  }
-                  onDragOver={
-                    effectivePermissions.canEdit || workflowReadOnly || workflowTrackReadOnly
-                      ? onDragOver
-                      : undefined
-                  }
-                  onInit={(instance) => {
-                    if (embedded) {
-                      return
+                <CanvasBindingsContext.Provider value={canvasBindings}>
+                  <ReactFlow
+                    nodes={nodesForRender}
+                    edges={edgesWithSelection}
+                    onNodesChange={onNodesChange}
+                    onEdgesChange={onEdgesChange}
+                    onConnect={!embedded && effectivePermissions.canEdit ? onConnect : undefined}
+                    onConnectStart={
+                      !embedded && effectivePermissions.canEdit ? onConnectStart : undefined
                     }
+                    onConnectEnd={
+                      !embedded && effectivePermissions.canEdit ? onConnectEnd : undefined
+                    }
+                    nodeTypes={nodeTypesForRender}
+                    edgeTypes={edgeTypesForRender}
+                    onMouseDown={handleCanvasMouseDown}
+                    onDrop={
+                      effectivePermissions.canEdit
+                        ? onDrop
+                        : workflowReadOnly || workflowTrackReadOnly
+                          ? onDropLocked
+                          : undefined
+                    }
+                    onDragOver={
+                      effectivePermissions.canEdit || workflowReadOnly || workflowTrackReadOnly
+                        ? onDragOver
+                        : undefined
+                    }
+                    onInit={(instance) => {
+                      if (embedded) {
+                        return
+                      }
 
-                    requestAnimationFrame(() => {
-                      instance.fitView(reactFlowFitViewOptions)
-                      setIsCanvasReady(true)
-                    })
-                  }}
-                  fitViewOptions={embedded ? embeddedFitViewOptions : reactFlowFitViewOptions}
-                  minZoom={0.1}
-                  maxZoom={1.3}
-                  panOnScroll
-                  defaultEdgeOptions={defaultEdgeOptions}
-                  proOptions={reactFlowProOptions}
-                  connectionLineStyle={connectionLineStyle}
-                  connectionLineType={ConnectionLineType.SmoothStep}
-                  onPaneClick={handleCanvasPaneClick}
-                  onEdgeClick={embedded ? undefined : onEdgeClick}
-                  onEdgeContextMenu={embedded ? undefined : onEdgeContextMenu}
-                  onNodeClick={handleNodeClick}
-                  onPaneContextMenu={handlePaneContextMenu}
-                  onNodeContextMenu={handleNodeContextMenu}
-                  onSelectionContextMenu={handleSelectionContextMenu}
-                  onPointerMove={handleCanvasPointerMove}
-                  onPointerLeave={handleCanvasPointerLeave}
-                  elementsSelectable={!embedded && !frameSelection && !contentReferenceSelection}
-                  selectionOnDrag={embedded ? false : selectionProps.selectionOnDrag}
-                  selectionMode={SelectionMode.Partial}
-                  panOnDrag={embedded ? true : selectionProps.panOnDrag}
-                  selectionKeyCode={embedded ? null : selectionProps.selectionKeyCode}
-                  multiSelectionKeyCode={embedded ? null : ['Meta', 'Control', 'Shift']}
-                  nodesConnectable={
-                    !embedded &&
-                    effectivePermissions.canEdit &&
-                    !frameSelection &&
-                    !contentReferenceSelection
-                  }
-                  nodesDraggable={
-                    !embedded &&
-                    effectivePermissions.canEdit &&
-                    !frameSelection &&
-                    !contentReferenceSelection
-                  }
-                  draggable={false}
-                  noWheelClassName='allow-scroll'
-                  edgesFocusable={!embedded && !frameSelection && !contentReferenceSelection}
-                  edgesUpdatable={
-                    !embedded &&
-                    effectivePermissions.canEdit &&
-                    !frameSelection &&
-                    !contentReferenceSelection
-                  }
-                  className={`workflow-container h-full bg-[var(--bg)] transition-opacity duration-150 ${WORKFLOW_CANVAS_DOT_GRID_CLASS} ${reactFlowStyles} ${canvasOpacityClass} ${isHandMode ? 'canvas-mode-hand' : 'canvas-mode-cursor'}`}
-                  onNodeDrag={effectivePermissions.canEdit ? onNodeDrag : undefined}
-                  onNodeDragStop={effectivePermissions.canEdit ? onNodeDragStop : undefined}
-                  onSelectionDragStart={
-                    effectivePermissions.canEdit ? onSelectionDragStart : undefined
-                  }
-                  onSelectionDrag={effectivePermissions.canEdit ? onSelectionDrag : undefined}
-                  onSelectionDragStop={
-                    effectivePermissions.canEdit ? onSelectionDragStop : undefined
-                  }
-                  onNodeDragStart={effectivePermissions.canEdit ? onNodeDragStart : undefined}
-                  snapToGrid={snapToGrid}
-                  snapGrid={snapGrid}
-                  elevateEdgesOnSelect={false}
-                  onlyRenderVisibleElements={false}
-                  deleteKeyCode={null}
-                  elevateNodesOnSelect={false}
-                  autoPanOnConnect={effectivePermissions.canEdit}
-                  autoPanOnNodeDrag={effectivePermissions.canEdit}
-                >
-                  <Background
-                    id='workflow-canvas-dot-grid'
-                    variant={BackgroundVariant.Dots}
-                    gap={28}
-                    size={2}
-                    color='var(--workflow-canvas-dot)'
-                    className='!block pointer-events-none'
-                  />
-                </ReactFlow>
+                      requestAnimationFrame(() => {
+                        instance.fitView(reactFlowFitViewOptions)
+                        setIsCanvasReady(true)
+                      })
+                    }}
+                    fitViewOptions={embedded ? embeddedFitViewOptions : reactFlowFitViewOptions}
+                    minZoom={0.1}
+                    maxZoom={1.3}
+                    panOnScroll
+                    defaultEdgeOptions={defaultEdgeOptions}
+                    proOptions={reactFlowProOptions}
+                    connectionLineStyle={connectionLineStyle}
+                    connectionLineType={ConnectionLineType.SmoothStep}
+                    onPaneClick={handleCanvasPaneClick}
+                    onEdgeClick={embedded ? undefined : onEdgeClick}
+                    onEdgeContextMenu={embedded ? undefined : onEdgeContextMenu}
+                    onNodeClick={handleNodeClick}
+                    onPaneContextMenu={handlePaneContextMenu}
+                    onNodeContextMenu={handleNodeContextMenu}
+                    onSelectionContextMenu={handleSelectionContextMenu}
+                    onPointerMove={handleCanvasPointerMove}
+                    onPointerLeave={handleCanvasPointerLeave}
+                    elementsSelectable={!embedded && !frameSelection && !contentReferenceSelection}
+                    selectionOnDrag={embedded ? false : selectionProps.selectionOnDrag}
+                    selectionMode={SelectionMode.Partial}
+                    panOnDrag={embedded ? true : selectionProps.panOnDrag}
+                    selectionKeyCode={embedded ? null : selectionProps.selectionKeyCode}
+                    multiSelectionKeyCode={embedded ? null : ['Meta', 'Control', 'Shift']}
+                    nodesConnectable={
+                      !embedded &&
+                      effectivePermissions.canEdit &&
+                      !frameSelection &&
+                      !contentReferenceSelection
+                    }
+                    nodesDraggable={
+                      !embedded &&
+                      effectivePermissions.canEdit &&
+                      !frameSelection &&
+                      !contentReferenceSelection
+                    }
+                    draggable={false}
+                    noWheelClassName='allow-scroll'
+                    edgesFocusable={!embedded && !frameSelection && !contentReferenceSelection}
+                    edgesUpdatable={
+                      !embedded &&
+                      effectivePermissions.canEdit &&
+                      !frameSelection &&
+                      !contentReferenceSelection
+                    }
+                    className={`workflow-container h-full bg-[var(--bg)] transition-opacity duration-150 ${WORKFLOW_CANVAS_DOT_GRID_CLASS} ${reactFlowStyles} ${canvasOpacityClass} ${isHandMode ? 'canvas-mode-hand' : 'canvas-mode-cursor'}`}
+                    onNodeDrag={effectivePermissions.canEdit ? onNodeDrag : undefined}
+                    onNodeDragStop={effectivePermissions.canEdit ? onNodeDragStop : undefined}
+                    onSelectionDragStart={
+                      effectivePermissions.canEdit ? onSelectionDragStart : undefined
+                    }
+                    onSelectionDrag={effectivePermissions.canEdit ? onSelectionDrag : undefined}
+                    onSelectionDragStop={
+                      effectivePermissions.canEdit ? onSelectionDragStop : undefined
+                    }
+                    onNodeDragStart={effectivePermissions.canEdit ? onNodeDragStart : undefined}
+                    snapToGrid={snapToGrid}
+                    snapGrid={snapGrid}
+                    elevateEdgesOnSelect={false}
+                    onlyRenderVisibleElements={false}
+                    deleteKeyCode={null}
+                    elevateNodesOnSelect={false}
+                    autoPanOnConnect={effectivePermissions.canEdit}
+                    autoPanOnNodeDrag={effectivePermissions.canEdit}
+                  >
+                    <Background
+                      id='workflow-canvas-dot-grid'
+                      variant={BackgroundVariant.Dots}
+                      gap={28}
+                      size={2}
+                      color='var(--workflow-canvas-dot)'
+                      className='!block pointer-events-none'
+                    />
+                  </ReactFlow>
+                </CanvasBindingsContext.Provider>
 
                 {(contentReferenceSelection || frameSelection) && !embedded && (
                   <div className='-translate-x-1/2 pointer-events-none fixed top-5 left-1/2 z-[1150]'>

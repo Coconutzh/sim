@@ -45,7 +45,7 @@ import {
   Video,
 } from 'lucide-react'
 import { useParams, useRouter } from 'next/navigation'
-import { Handle, type NodeProps, Position, useStore as useFlowStore, useReactFlow } from 'reactflow'
+import { Handle, type NodeProps, Position, useReactFlow } from 'reactflow'
 import { Button, Input, toast } from '@/components/emcn'
 import { requestJson } from '@/lib/api/client/request'
 import type { ContentCanvasModelAvailabilitySnapshot } from '@/lib/api/contracts/content-canvas'
@@ -218,15 +218,11 @@ import type { WorkflowBlockProps } from '@/app/workspace/[workspaceId]/w/[workfl
 import { useBlockVisual } from '@/app/workspace/[workspaceId]/w/[workflowId]/hooks'
 import { useBlockDimensions } from '@/app/workspace/[workspaceId]/w/[workflowId]/hooks/use-block-dimensions'
 import { getBlockConfigFromCatalog } from '@/blocks/catalog'
-import {
-  useContentCanvasModelAvailability,
-  useGenerateContentCanvasPresentation,
-} from '@/hooks/queries/content-canvas'
+import { useGenerateContentCanvasPresentation } from '@/hooks/queries/content-canvas'
 import { useRebuildEditablePresentation } from '@/hooks/queries/editable-presentations'
 import { useCreateProductionShowcaseItem } from '@/hooks/queries/production-showcase-items'
 import { useUploadWorkspaceFile } from '@/hooks/queries/workspace-files'
 import { useCanvasViewport } from '@/hooks/use-canvas-viewport'
-import { useCollaborativeWorkflow } from '@/hooks/use-collaborative-workflow'
 import { useContentReferenceSelectionStore } from '@/stores/content/content-reference-selection/store'
 import { useVideoFrameSelectionStore } from '@/stores/content/video-frame-selection/store'
 import { isWorkflowRoomConnected } from '@/stores/operation-queue/store'
@@ -236,6 +232,7 @@ import { useWorkflowRegistry } from '@/stores/workflows/registry/store'
 import { EMPTY_SUBBLOCK_VALUES, useSubBlockStore } from '@/stores/workflows/subblock/store'
 import { getUniqueBlockName, prepareBlockState } from '@/stores/workflows/utils'
 import { useWorkflowStore } from '@/stores/workflows/workflow/store'
+import { useCanvasBindings } from './canvas-context'
 
 type ContentVariant = 'text' | 'image' | 'video' | 'audio' | 'presentation'
 type ImageGenerationStatus = 'pending' | 'complete' | 'error'
@@ -3260,7 +3257,6 @@ export const ContentBlock = memo(function ContentBlock({
   const params = useParams<{ workspaceId: string; workflowId: string }>()
   const router = useRouter()
   const reactFlowInstance = useReactFlow()
-  const zoom = useFlowStore((state) => state.transform[2])
   const { fitViewToBounds } = useCanvasViewport(reactFlowInstance, {
     embedded: Boolean(data.isEmbedded),
   })
@@ -3294,7 +3290,8 @@ export const ContentBlock = memo(function ContentBlock({
     collaborativeBatchAddEdges,
     collaborativeSetSubblockValue,
     collaborativeUpdateBlockName,
-  } = useCollaborativeWorkflow()
+    modelAvailability,
+  } = useCanvasBindings()
   const baseline = useWorkflowDiffStore((state) =>
     state.hasActiveDiff && !state.isShowingDiff
       ? state.baselineWorkflow?.blocks?.[id]?.subBlocks
@@ -3408,13 +3405,23 @@ export const ContentBlock = memo(function ContentBlock({
   const frameSelection = useVideoFrameSelectionStore((state) => state.selection)
   const workflowBlocks = useWorkflowStore((state) => state.blocks)
   const workflowEdges = useWorkflowStore((state) => state.edges)
+  // Isolated nodes need their own values only. During a drag, callbacks still
+  // resolve the latest values of any potential link target from the store.
+  const needsPeerValues = Boolean(
+    workflowEdges.length ||
+      contentReferencesValue?.length ||
+      videoMediaValue?.length ||
+      data.isPreview ||
+      contentReferenceSelection ||
+      frameSelection
+  )
   const workflowValues = useSubBlockStore(
     useCallback(
       (state) =>
-        activeWorkflowId
+        needsPeerValues && activeWorkflowId
           ? (state.workflowValues[activeWorkflowId] ?? EMPTY_SUBBLOCK_VALUES)
           : EMPTY_SUBBLOCK_VALUES,
-      [activeWorkflowId]
+      [activeWorkflowId, needsPeerValues]
     )
   )
   const blockStoredValues = (workflowBlocks[id]?.subBlocks as StoredValueRecord) ?? undefined
@@ -3720,7 +3727,6 @@ export const ContentBlock = memo(function ContentBlock({
     'generationError',
     null
   )
-  const modelAvailability = useContentCanvasModelAvailability(params.workspaceId)
   const effectiveTextModel = getEffectiveContentModelId({
     requestedModelId: resolvedAiModel,
     availability: modelAvailability?.text ?? null,
@@ -5500,7 +5506,10 @@ export const ContentBlock = memo(function ContentBlock({
 
   const resolveBlockSourceValues = useCallback(
     (blockId: string): StoredValueRecord => {
-      const liveValues = workflowValues[blockId]
+      const liveValues =
+        !needsPeerValues && activeWorkflowId
+          ? useSubBlockStore.getState().workflowValues[activeWorkflowId]?.[blockId]
+          : workflowValues[blockId]
       const block = workflowBlocks[blockId]
       const liveNode = reactFlowInstance.getNode(blockId)
       return mergeStoredValueRecords(
@@ -5509,7 +5518,7 @@ export const ContentBlock = memo(function ContentBlock({
         liveValues as StoredValueRecord
       )
     },
-    [reactFlowInstance, workflowBlocks, workflowValues]
+    [reactFlowInstance, workflowBlocks, workflowValues, needsPeerValues, activeWorkflowId]
   )
   const resolveBlockVariant = useCallback(
     (blockId: string): ContentVariant | null => {
@@ -6297,13 +6306,14 @@ export const ContentBlock = memo(function ContentBlock({
       return
     }
 
+    if (!workflowEdges.length && !resolvedVideoMedia.length) return
     const inferredReferences = inferContentReferencesFromCanvas({
       generationKind: resolvedGenerationKind,
       targetBlockId: id,
       targetVariant: resolvedVariant,
       model: selectionModel,
       edges: workflowEdges,
-      candidateBlockIds: Object.keys(workflowBlocks),
+      candidateBlockIds: resolvedVideoMedia.length ? Object.keys(workflowBlocks) : [],
       resolveVariant: resolveBlockVariant,
       resolveFileKey: resolveBlockFileKey,
       videoMedia: resolvedVideoMedia.map((item) => ({
@@ -6536,7 +6546,6 @@ export const ContentBlock = memo(function ContentBlock({
           name={data.name}
           variant={resolvedVariant}
           canEdit={canEditWorkflow && !data.isPreview && !data.isEmbedded}
-          zoom={zoom}
           onRename={(nextName) => collaborativeUpdateBlockName(id, nextName).success}
         />
 

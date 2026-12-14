@@ -4,6 +4,7 @@ import type { CSSProperties, KeyboardEvent, PointerEvent } from 'react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import { FileText, ImageIcon, Music4, Type, Video } from 'lucide-react'
+import { useStore as useFlowStore } from 'reactflow'
 import { cn } from '@/lib/core/utils/cn'
 
 type ContentNodeTitleVariant = 'text' | 'image' | 'video' | 'audio' | 'presentation'
@@ -13,7 +14,6 @@ interface ContentNodeTitleBarProps {
   name: string
   variant: ContentNodeTitleVariant
   canEdit: boolean
-  zoom: number
   onRename: (nextName: string) => boolean
 }
 
@@ -35,7 +35,7 @@ function clampValue(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
 }
 
-function getTitleScaleStyle(zoom: number): CSSProperties {
+export function getTitleScale(zoom: number): number {
   const safeZoom = zoom > 0 ? zoom : 1
   const currentScreenFontSize = BASE_TITLE_FONT_SIZE * safeZoom
   const targetScreenFontSize = clampValue(
@@ -43,12 +43,10 @@ function getTitleScaleStyle(zoom: number): CSSProperties {
     MIN_SCREEN_FONT_SIZE,
     MAX_SCREEN_FONT_SIZE
   )
-  const scale = clampValue(
-    targetScreenFontSize / currentScreenFontSize,
-    MIN_TITLE_SCALE,
-    MAX_TITLE_SCALE
-  )
+  return clampValue(targetScreenFontSize / currentScreenFontSize, MIN_TITLE_SCALE, MAX_TITLE_SCALE)
+}
 
+function getTitleScaleStyle(scale: number): CSSProperties {
   return {
     fontSize: `${BASE_TITLE_FONT_SIZE}px`,
     transform: `scale(${scale})`,
@@ -66,14 +64,15 @@ export const ContentNodeTitleBar = memo(function ContentNodeTitleBar({
   name,
   variant,
   canEdit,
-  zoom,
   onRename,
 }: ContentNodeTitleBarProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [isEditing, setIsEditing] = useState(false)
   const [draftName, setDraftName] = useState(name)
   const Icon = CONTENT_NODE_TITLE_ICONS[variant]
-  const titleStyle = useMemo(() => getTitleScaleStyle(zoom), [zoom])
+  // Zoom only affects the label, not the editor or the media player.
+  const scale = useFlowStore((state) => getTitleScale(state.transform[2]))
+  const titleStyle = useMemo(() => getTitleScaleStyle(scale), [scale])
 
   useEffect(() => {
     if (!isEditing) {
