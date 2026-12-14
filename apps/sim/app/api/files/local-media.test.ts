@@ -25,3 +25,30 @@ it('streams the selected local media bytes and skips non-media', async () => {
     await rm(dir, { recursive: true })
   }
 })
+
+it('stops an in-flight range on seek and supports a new request', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sim-seek-'))
+  try {
+    const path = join(dir, 'video.mp4')
+    await writeFile(path, Buffer.alloc(1024 * 1024, 1))
+    for (let i = 0; i < 16; i++) {
+      const abort = new AbortController()
+      const res = await createLocalMediaResponse(
+        path,
+        'video.mp4',
+        'bytes=1-',
+        undefined,
+        abort.signal
+      )
+      const reader = res!.body!.getReader()
+      const pending = reader.read()
+      await reader.cancel()
+      abort.abort()
+      expect((await pending).done).toBe(true)
+    }
+    const seek = await createLocalMediaResponse(path, 'video.mp4', 'bytes=-8')
+    expect(await seek?.arrayBuffer()).toEqual(new Uint8Array(8).fill(1).buffer)
+  } finally {
+    await rm(dir, { recursive: true })
+  }
+})
