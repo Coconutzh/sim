@@ -654,10 +654,16 @@ function isMeaningfulHtml(html: string): boolean {
   )
 }
 
+// Already canonical paragraphs need no detached document. Entities, markup
+// and parser-normalized characters still go through the full sanitizer.
+const plainParagraph = /^<p>([^<>&\r\0]*)<\/p>$/
+
 function normalizeContentHtml(input: string | null | undefined): string {
   if (typeof window === 'undefined') {
     return input && input.trim().length > 0 ? input : DEFAULT_TEXT_HTML
   }
+
+  if (input && plainParagraph.test(input) && isMeaningfulHtml(input)) return input
 
   const parser = new DOMParser()
   const doc = parser.parseFromString(
@@ -713,6 +719,8 @@ function normalizeContentHtml(input: string | null | undefined): string {
 
 function getPlainTextFromHtml(input: string | null | undefined): string {
   const normalizedHtml = normalizeContentHtml(input)
+  const plain = plainParagraph.exec(normalizedHtml)
+  if (plain) return plain[1].replace(/\s+/g, ' ').trim()
 
   if (typeof window === 'undefined') {
     return normalizedHtml
@@ -726,9 +734,7 @@ function getPlainTextFromHtml(input: string | null | undefined): string {
   return doc.body.textContent?.replace(/\s+/g, ' ').trim() ?? ''
 }
 
-function renderContentHtml(input: string | null | undefined, emptyStateText: string): ReactNode {
-  const normalizedHtml = normalizeContentHtml(input)
-
+function renderContentHtml(normalizedHtml: string, emptyStateText: string): ReactNode {
   if (!isMeaningfulHtml(normalizedHtml)) {
     return createElement('p', { style: { opacity: 0.65 } }, emptyStateText)
   }
@@ -736,6 +742,9 @@ function renderContentHtml(input: string | null | undefined, emptyStateText: str
   if (typeof window === 'undefined') {
     return getPlainTextFromHtml(normalizedHtml)
   }
+
+  const plain = plainParagraph.exec(normalizedHtml)
+  if (plain) return createElement('p', null, plain[1])
 
   const parser = new DOMParser()
   const doc = parser.parseFromString(normalizedHtml, 'text/html')
@@ -1339,8 +1348,7 @@ function TextContentCard({
   const cardHeight = clampTextHeight(height)
 
   const showToolbar = selected && !isPreview
-  const normalizedHtml = normalizeContentHtml(isEditing ? draftHtml : html)
-  const isEmpty = !isMeaningfulHtml(normalizedHtml)
+  const preview = useMemo(() => renderContentHtml(html, 'Double click to edit text'), [html])
 
   return (
     <div className='relative overflow-visible' style={{ width }}>
@@ -1460,10 +1468,7 @@ function TextContentCard({
               enterEditing()
             }}
           >
-            {renderContentHtml(
-              isEmpty ? DEFAULT_TEXT_HTML : normalizedHtml,
-              'Double click to edit text'
-            )}
+            {preview}
           </div>
         )}
 
