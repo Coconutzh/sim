@@ -99,3 +99,34 @@ it('persists disconnected input before unload and coalesces edits with the origi
     vi.unstubAllGlobals()
   }
 })
+
+it('replays offline edits in order and retains unacknowledged and other canvas drafts', () => {
+  const disk = storage()
+  const second = {
+    ...draft,
+    id: 'second',
+    timestamp: draft.timestamp + 1,
+    operation: {
+      ...draft.operation,
+      payload: { ...draft.operation.payload, blockId: 'c', value: 'two' },
+    },
+  }
+  const other = { ...draft, id: 'other', workflowId: 'other' }
+  saveTextDrafts(disk, [second, other, draft])
+  vi.stubGlobal('window', { localStorage: disk, sessionStorage: storage() })
+  try {
+    const render = vi.fn()
+    registerEmitFunctions(vi.fn(), vi.fn(), vi.fn(), 'a', 'u')
+    restoreClosedTextDrafts('u', 'a', render)
+    expect(render.mock.calls).toEqual([['b', 'new'], ['c', 'two']])
+    useOperationQueueStore.getState().confirmOperation('edit1')
+    expect(readTextDrafts(disk, 'u', 'a').map((op) => op.id)).toEqual(['second'])
+    useOperationQueueStore.getState().confirmOperation('second')
+    expect(readTextDrafts(disk, 'u', 'a')).toEqual([])
+    expect(readTextDrafts(disk, 'u', 'other')).toEqual([other])
+  } finally {
+    useOperationQueueStore.getState().cancelOperationsForWorkflow('a')
+    registerEmitFunctions(vi.fn(), vi.fn(), vi.fn(), null)
+    vi.unstubAllGlobals()
+  }
+})

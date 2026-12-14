@@ -18,6 +18,7 @@ import {
   useState,
 } from 'react'
 import { generateId } from '@sim/utils/id'
+import { isEqual } from 'es-toolkit'
 import {
   Box as BoxIcon,
   Brush,
@@ -44,7 +45,7 @@ import {
   Video,
 } from 'lucide-react'
 import { useParams, useRouter } from 'next/navigation'
-import { Handle, type NodeProps, Position, useReactFlow, useViewport } from 'reactflow'
+import { Handle, type NodeProps, Position, useStore as useFlowStore, useReactFlow } from 'reactflow'
 import { Button, Input, toast } from '@/components/emcn'
 import { requestJson } from '@/lib/api/client/request'
 import type { ContentCanvasModelAvailabilitySnapshot } from '@/lib/api/contracts/content-canvas'
@@ -213,7 +214,6 @@ import {
 } from '@/app/workspace/[workspaceId]/w/[workflowId]/components/content-block/video-frame-capture-utils'
 import { VideoTrimOverlay } from '@/app/workspace/[workspaceId]/w/[workflowId]/components/content-block/video-trim-overlay'
 import type { VideoTrimRange } from '@/app/workspace/[workspaceId]/w/[workflowId]/components/content-block/video-trim-utils'
-import { useSubBlockValue } from '@/app/workspace/[workspaceId]/w/[workflowId]/components/panel/components/editor/components/sub-block/hooks/use-sub-block-value'
 import type { WorkflowBlockProps } from '@/app/workspace/[workspaceId]/w/[workflowId]/components/workflow-block/types'
 import { useBlockVisual } from '@/app/workspace/[workspaceId]/w/[workflowId]/hooks'
 import { useBlockDimensions } from '@/app/workspace/[workspaceId]/w/[workflowId]/hooks/use-block-dimensions'
@@ -231,6 +231,7 @@ import { useContentReferenceSelectionStore } from '@/stores/content/content-refe
 import { useVideoFrameSelectionStore } from '@/stores/content/video-frame-selection/store'
 import { isWorkflowRoomConnected } from '@/stores/operation-queue/store'
 import { usePanelEditorStore } from '@/stores/panel'
+import { useWorkflowDiffStore } from '@/stores/workflow-diff/store'
 import { useWorkflowRegistry } from '@/stores/workflows/registry/store'
 import { EMPTY_SUBBLOCK_VALUES, useSubBlockStore } from '@/stores/workflows/subblock/store'
 import { getUniqueBlockName, prepareBlockState } from '@/stores/workflows/utils'
@@ -3230,6 +3231,27 @@ function MediaContentCard({
   )
 }
 
+interface ContentFields {
+  storedValues?: Record<string, unknown>
+  baseline?: Record<string, { value?: unknown }>
+  initial?: Record<string, { value?: unknown }>
+  writeField: (key: string, value: unknown, expectedHtml?: string) => void
+}
+
+/** Content fields share the node's collaboration listeners and store subscriptions. */
+function useContentField<T>(fields: ContentFields, key: string) {
+  const { baseline, initial, storedValues, writeField } = fields
+  const field = baseline?.[key] ?? initial?.[key]
+  const value = field !== undefined ? field.value : storedValues?.[key]
+  const setValue = useCallback(
+    (next: T, expectedHtml?: string) => {
+      writeField(key, next, expectedHtml)
+    },
+    [key, writeField]
+  )
+  return [(value ?? null) as T | null, setValue] as const
+}
+
 export const ContentBlock = memo(function ContentBlock({
   id,
   data,
@@ -3238,7 +3260,7 @@ export const ContentBlock = memo(function ContentBlock({
   const params = useParams<{ workspaceId: string; workflowId: string }>()
   const router = useRouter()
   const reactFlowInstance = useReactFlow()
-  const viewport = useViewport()
+  const zoom = useFlowStore((state) => state.transform[2])
   const { fitViewToBounds } = useCanvasViewport(reactFlowInstance, {
     embedded: Boolean(data.isEmbedded),
   })
@@ -3266,80 +3288,116 @@ export const ContentBlock = memo(function ContentBlock({
 
   const sourceValues = data.isPreview ? (data.subBlockValues as StoredValueRecord) : storedValues
 
-  const [contentHtmlValue, setContentHtmlValue] = useSubBlockValue<string>(id, 'contentHtml')
-  const [blockStyleValue, setBlockStyleValue] = useSubBlockValue<string>(id, 'blockStyle')
-  const [backgroundColorValue, setBackgroundColorValue] = useSubBlockValue<string>(
-    id,
+  const {
+    collaborativeBatchAddBlocks,
+    collaborativeBatchRemoveEdges,
+    collaborativeBatchAddEdges,
+    collaborativeSetSubblockValue,
+    collaborativeUpdateBlockName,
+  } = useCollaborativeWorkflow()
+  const baseline = useWorkflowDiffStore((state) =>
+    state.hasActiveDiff && !state.isShowingDiff
+      ? state.baselineWorkflow?.blocks?.[id]?.subBlocks
+      : undefined
+  )
+  const initial = useWorkflowStore((state) =>
+    activeWorkflowId ? undefined : state.blocks[id]?.subBlocks
+  )
+  const writeField = useCallback(
+    (key: string, value: unknown, expectedHtml?: string) => {
+      const diff = useWorkflowDiffStore.getState()
+      if (
+        (diff.hasActiveDiff && !diff.isShowingDiff) ||
+        !activeWorkflowId ||
+        useWorkflowRegistry.getState().activeWorkflowId !== activeWorkflowId
+      )
+        return
+      if (isEqual(useSubBlockStore.getState().getValue(id, key), value)) return
+      const copy =
+        value !== null && typeof value === 'object' ? JSON.parse(JSON.stringify(value)) : value
+      collaborativeSetSubblockValue(id, key, copy, { expectedHtml })
+    },
+    [activeWorkflowId, id, collaborativeSetSubblockValue]
+  )
+  const fields = { storedValues, baseline, initial, writeField }
+
+  const [contentHtmlValue, setContentHtmlValue] = useContentField<string>(fields, 'contentHtml')
+  const [blockStyleValue, setBlockStyleValue] = useContentField<string>(fields, 'blockStyle')
+  const [backgroundColorValue, setBackgroundColorValue] = useContentField<string>(
+    fields,
     'backgroundColor'
   )
-  const [fontSizeValue, setFontSizeValue] = useSubBlockValue<number>(id, 'fontSize')
-  const [widthValue, setWidthValue] = useSubBlockValue<number>(id, 'width')
-  const [heightValue, setHeightValue] = useSubBlockValue<number>(id, 'height')
-  const [aiPromptValue, setAiPromptValue] = useSubBlockValue<string>(id, 'aiPrompt')
-  const [aiModelValue, setAiModelValue] = useSubBlockValue<string>(id, 'aiModel')
-  const [aiAspectRatioValue, setAiAspectRatioValue] = useSubBlockValue<string>(id, 'aiAspectRatio')
-  const [audioPromptValue, setAudioPromptValue] = useSubBlockValue<string>(id, 'audioPrompt')
-  const [audioModelValue, setAudioModelValue] = useSubBlockValue<string>(id, 'audioModel')
+  const [fontSizeValue, setFontSizeValue] = useContentField<number>(fields, 'fontSize')
+  const [widthValue, setWidthValue] = useContentField<number>(fields, 'width')
+  const [heightValue, setHeightValue] = useContentField<number>(fields, 'height')
+  const [aiPromptValue, setAiPromptValue] = useContentField<string>(fields, 'aiPrompt')
+  const [aiModelValue, setAiModelValue] = useContentField<string>(fields, 'aiModel')
+  const [aiAspectRatioValue, setAiAspectRatioValue] = useContentField<string>(
+    fields,
+    'aiAspectRatio'
+  )
+  const [audioPromptValue, setAudioPromptValue] = useContentField<string>(fields, 'audioPrompt')
+  const [audioModelValue, setAudioModelValue] = useContentField<string>(fields, 'audioModel')
   const [audioParametersValue, setAudioParametersValue] =
-    useSubBlockValue<AudioGenerationParametersValue>(id, 'audioParameters')
-  const [videoPromptValue, setVideoPromptValue] = useSubBlockValue<string>(id, 'videoPrompt')
-  const [videoModelValue, setVideoModelValue] = useSubBlockValue<string>(id, 'videoModel')
-  const [videoModelFamilyValue, setVideoModelFamilyValue] = useSubBlockValue<string>(
-    id,
+    useContentField<AudioGenerationParametersValue>(fields, 'audioParameters')
+  const [videoPromptValue, setVideoPromptValue] = useContentField<string>(fields, 'videoPrompt')
+  const [videoModelValue, setVideoModelValue] = useContentField<string>(fields, 'videoModel')
+  const [videoModelFamilyValue, setVideoModelFamilyValue] = useContentField<string>(
+    fields,
     'videoModelFamily'
   )
-  const [videoMediaValue, setVideoMediaValue] = useSubBlockValue<
+  const [videoMediaValue, setVideoMediaValue] = useContentField<
     Array<VideoMediaFileSlot<UploadedFileValue>>
-  >(id, 'videoMedia')
-  const [videoParametersValue, setVideoParametersValue] = useSubBlockValue<VideoParametersValue>(
-    id,
+  >(fields, 'videoMedia')
+  const [videoParametersValue, setVideoParametersValue] = useContentField<VideoParametersValue>(
+    fields,
     'videoParameters'
   )
   const [videoFrameAspectRatioPresetValue, setVideoFrameAspectRatioPresetValue] =
-    useSubBlockValue<string>(id, 'videoFrameAspectRatioPreset')
-  const [videoEnhanceSourceFileValue] = useSubBlockValue<
+    useContentField<string>(fields, 'videoFrameAspectRatioPreset')
+  const [videoEnhanceSourceFileValue] = useContentField<
     EnhanceWorkspaceVideoBody['sourceFile'] | null
-  >(id, 'videoEnhanceSourceFile')
+  >(fields, 'videoEnhanceSourceFile')
   const [videoEnhanceParametersValue, setVideoEnhanceParametersValue] =
-    useSubBlockValue<VideoEnhanceParametersValue>(id, 'videoEnhanceParameters')
-  const [videoFrameCaptureSourceFileValue] = useSubBlockValue<
+    useContentField<VideoEnhanceParametersValue>(fields, 'videoEnhanceParameters')
+  const [videoFrameCaptureSourceFileValue] = useContentField<
     CaptureWorkspaceVideoFrameBody['sourceFile'] | null
-  >(id, 'videoFrameCaptureSourceFile')
-  const [videoFrameCaptureModeValue] = useSubBlockValue<VideoFrameCaptureMode | null>(
-    id,
+  >(fields, 'videoFrameCaptureSourceFile')
+  const [videoFrameCaptureModeValue] = useContentField<VideoFrameCaptureMode | null>(
+    fields,
     'videoFrameCaptureMode'
   )
-  const [videoFrameCaptureTimeSecondsValue] = useSubBlockValue<number | null>(
-    id,
+  const [videoFrameCaptureTimeSecondsValue] = useContentField<number | null>(
+    fields,
     'videoFrameCaptureTimeSeconds'
   )
-  const [presentationPromptValue, setPresentationPromptValue] = useSubBlockValue<string>(
-    id,
+  const [presentationPromptValue, setPresentationPromptValue] = useContentField<string>(
+    fields,
     'presentationPrompt'
   )
   const [presentationSlideCountModeValue, setPresentationSlideCountModeValue] =
-    useSubBlockValue<string>(id, 'presentationSlideCountMode')
-  const [presentationSlideCountValue, setPresentationSlideCountValue] = useSubBlockValue<number>(
-    id,
+    useContentField<string>(fields, 'presentationSlideCountMode')
+  const [presentationSlideCountValue, setPresentationSlideCountValue] = useContentField<number>(
+    fields,
     'presentationSlideCount'
   )
-  const [presentationStatusValue, setPresentationStatusValue] = useSubBlockValue<string>(
-    id,
+  const [presentationStatusValue, setPresentationStatusValue] = useContentField<string>(
+    fields,
     'presentationStatus'
   )
-  const [presentationErrorValue, setPresentationErrorValue] = useSubBlockValue<string | null>(
-    id,
+  const [presentationErrorValue, setPresentationErrorValue] = useContentField<string | null>(
+    fields,
     'presentationError'
   )
   const [presentationArtifactValue, setPresentationArtifactValue] =
-    useSubBlockValue<PresentationArtifactValue | null>(id, 'presentationArtifact')
-  const [fileValue, setFileValue] = useSubBlockValue<UploadedFileValue | null>(id, 'file')
-  const [contentReferencesValue, setContentReferencesValue] = useSubBlockValue<
+    useContentField<PresentationArtifactValue | null>(fields, 'presentationArtifact')
+  const [fileValue, setFileValue] = useContentField<UploadedFileValue | null>(fields, 'file')
+  const [contentReferencesValue, setContentReferencesValue] = useContentField<
     ContentReferenceRecord[]
-  >(id, 'contentReferences')
-  const [generationStatusValue] = useSubBlockValue<string>(id, 'generationStatus')
-  const [generationKindValue] = useSubBlockValue<string>(id, 'generationKind')
-  const [generationErrorValue] = useSubBlockValue<string | null>(id, 'generationError')
+  >(fields, 'contentReferences')
+  const [generationStatusValue] = useContentField<string>(fields, 'generationStatus')
+  const [generationKindValue] = useContentField<string>(fields, 'generationKind')
+  const [generationErrorValue] = useContentField<string | null>(fields, 'generationError')
 
   const userPermissions = useUserPermissionsContext()
   const canEditWorkflow = userPermissions.canEdit && !data.isWorkflowLocked
@@ -3359,13 +3417,6 @@ export const ContentBlock = memo(function ContentBlock({
       [activeWorkflowId]
     )
   )
-  const {
-    collaborativeBatchAddBlocks,
-    collaborativeBatchRemoveEdges,
-    collaborativeBatchAddEdges,
-    collaborativeSetSubblockValue,
-    collaborativeUpdateBlockName,
-  } = useCollaborativeWorkflow()
   const blockStoredValues = (workflowBlocks[id]?.subBlocks as StoredValueRecord) ?? undefined
   const setPendingSelection = useWorkflowRegistry((state) => state.setPendingSelection)
   const [createMenuAnchor, setCreateMenuAnchor] = useState<'left' | 'right' | null>(null)
@@ -6485,7 +6536,7 @@ export const ContentBlock = memo(function ContentBlock({
           name={data.name}
           variant={resolvedVariant}
           canEdit={canEditWorkflow && !data.isPreview && !data.isEmbedded}
-          zoom={viewport.zoom}
+          zoom={zoom}
           onRename={(nextName) => collaborativeUpdateBlockName(id, nextName).success}
         />
 
