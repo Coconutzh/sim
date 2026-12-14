@@ -48,7 +48,7 @@ const mediaTypes = {
   flac: 'audio/flac',
   aac: 'audio/aac',
 }
-const inlineMedia = new Set(Object.values(mediaTypes))
+export const inlineMedia = new Set(Object.values(mediaTypes))
 
 export const contentTypeMap: Record<string, string> = {
   txt: 'text/plain',
@@ -223,11 +223,23 @@ function encodeFilenameForHeader(storageKey: string): string {
 }
 
 export function createFileResponse(file: FileResponse): NextResponse {
+  return buildFileResponse(
+    file,
+    file.buffer.length,
+    (start, end) => file.buffer.subarray(start, end + 1) as BodyInit
+  )
+}
+
+export function buildFileResponse(
+  file: Omit<FileResponse, 'buffer'> & { buffer?: Buffer },
+  size: number,
+  body: (start: number, end: number) => BodyInit
+): NextResponse {
   const { contentType, disposition } = getSecureFileHeaders(file.filename, file.contentType)
 
   const headers: Record<string, string> = {
     'Content-Type':
-      contentType === 'text/plain' && isUtf8(file.buffer)
+      contentType === 'text/plain' && file.buffer && isUtf8(file.buffer)
         ? 'text/plain; charset=utf-8'
         : contentType,
     'Content-Disposition': `${disposition}; ${encodeFilenameForHeader(file.filename)}`,
@@ -242,7 +254,6 @@ export function createFileResponse(file: FileResponse): NextResponse {
   // Browsers seek to the MP4 index and audio metadata using single byte ranges.
   // Ignore malformed or multipart ranges and serve the complete representation.
   if (disposition === 'inline' && inlineMedia.has(contentType)) {
-    const size = file.buffer.length
     headers['Accept-Ranges'] = 'bytes'
     headers['Content-Length'] = String(size)
     const range = /^bytes=(\d*)-(\d*)$/i.exec(file.range?.trim() ?? '')
@@ -256,14 +267,14 @@ export function createFileResponse(file: FileResponse): NextResponse {
       }
       headers['Content-Range'] = `bytes ${start}-${end}/${size}`
       headers['Content-Length'] = String(end - start + 1)
-      return new NextResponse(file.buffer.subarray(start, end + 1) as BodyInit, {
+      return new NextResponse(body(start, end), {
         status: 206,
         headers,
       })
     }
   }
 
-  return new NextResponse(file.buffer as BodyInit, { status: 200, headers })
+  return new NextResponse(size ? body(0, size - 1) : null, { status: 200, headers })
 }
 
 export function createErrorResponse(error: Error, status = 500): NextResponse {

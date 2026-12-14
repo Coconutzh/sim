@@ -1,3 +1,5 @@
+vi.mock('@/app/api/files/local-media', () => ({ createLocalMediaResponse: () => null }))
+
 /**
  * Tests for file serve API route
  *

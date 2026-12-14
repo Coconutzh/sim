@@ -14,6 +14,7 @@ import { parseWorkspaceFileKey } from '@/lib/uploads/contexts/workspace/workspac
 import { downloadFile } from '@/lib/uploads/core/storage-service'
 import { inferContextFromKey } from '@/lib/uploads/utils/file-utils'
 import { verifyFileAccess } from '@/app/api/files/authorization'
+import { createLocalMediaResponse } from '@/app/api/files/local-media'
 import {
   createErrorResponse,
   createFileResponse,
@@ -213,9 +214,17 @@ async function handleLocalFile(
       throw new FileNotFoundError(`File not found: ${filename}`)
     }
 
-    const rawBuffer = await readFile(filePath)
     const segment = filename.split('/').pop() || filename
     const displayName = stripStorageKeyPrefix(segment)
+    const media = await createLocalMediaResponse(
+      filePath,
+      displayName,
+      range,
+      contextParam === 'workspace' ? 'private, no-cache, must-revalidate' : undefined,
+      signal
+    )
+    if (media) return media
+    const rawBuffer = await readFile(filePath)
     const workspaceId = getWorkspaceIdForCompile(filename)
     const { buffer: fileBuffer, contentType } = await compileDocumentIfNeeded(
       rawBuffer,
