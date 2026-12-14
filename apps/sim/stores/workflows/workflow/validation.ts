@@ -2,7 +2,9 @@ import {
   CONTENT_REFERENCE_EDGE_KIND,
   CONTENT_REFERENCE_SOURCE_HANDLE_PREFIX,
   CONTENT_REFERENCE_TARGET_HANDLE_PREFIX,
+  type ContentReferenceAutoLinkType,
 } from '@/lib/workflows/content-reference-edges'
+import { normalizeContentReferences } from '@/lib/workflows/content-references'
 import { validateEdges } from '@/stores/workflows/workflow/edge-validation'
 import type { WorkflowState } from '@/stores/workflows/workflow/types'
 import { generateLoopBlocks, generateParallelBlocks } from '@/stores/workflows/workflow/utils'
@@ -66,18 +68,41 @@ export function normalizeWorkflowState(workflowState: WorkflowState): Normalizat
     }
   }
 
+  /** Persisted edges keep their handles but omit data. Only infer directed frame links
+   * from an unambiguous source in the receiving block's saved references. */
+  const frameLinks = new Map<string, Map<string, ContentReferenceAutoLinkType | null>>()
+  function frameRole(target: string, source: string) {
+    let links = frameLinks.get(target)
+    if (!links) {
+      links = new Map<string, ContentReferenceAutoLinkType | null>()
+      const value = blocks[target].subBlocks?.contentReferences?.value
+      for (const { sourceBlockId, sourceVariant, role } of normalizeContentReferences(value)) {
+        if (
+          sourceVariant !== 'image' ||
+          (role !== 'video_first_frame' && role !== 'video_last_frame')
+        )
+          continue
+        links.set(sourceBlockId, links.has(sourceBlockId) ? null : role)
+      }
+      frameLinks.set(target, links)
+    }
+    return links.get(source)
+  }
+
   const normalizedEdges = (workflowState.edges || []).map((edge) => {
     if (
       hasContentReferenceHandles(edge) &&
       blocks[edge.source]?.type === 'content' &&
       blocks[edge.target]?.type === 'content'
     ) {
+      const autoLinkType = edge.data?.autoLinkType ?? frameRole(edge.target, edge.source)
       return {
         ...edge,
         type: edge.type === 'workflowEdge' ? edge.type : 'workflowEdge',
         data: {
           ...(edge.data || {}),
           kind: CONTENT_REFERENCE_EDGE_KIND,
+          ...(autoLinkType ? { autoLinkType } : {}),
         },
       }
     }

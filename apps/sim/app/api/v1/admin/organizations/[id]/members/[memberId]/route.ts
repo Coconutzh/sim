@@ -310,7 +310,10 @@ export const DELETE = withRouteHandler(
           if (error === 'External canvas member not found') {
             return notFoundResponse('Member')
           }
-          if (error === 'User is an organization member') {
+          if (
+            error === 'User is an organization member' ||
+            error === 'Cannot remove the last workgroup admin'
+          ) {
             return badRequestResponse(error)
           }
           return internalErrorResponse(error)
@@ -343,7 +346,10 @@ export const DELETE = withRouteHandler(
       })
 
       if (!result.success) {
-        if (result.error === 'Cannot remove organization owner') {
+        if (
+          result.error === 'Cannot remove organization owner' ||
+          result.error === 'Cannot remove the last workgroup admin'
+        ) {
           return badRequestResponse(result.error)
         }
         if (result.error === 'Member not found') {

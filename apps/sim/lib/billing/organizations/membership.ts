@@ -17,6 +17,8 @@ import {
   subscription as subscriptionTable,
   user,
   userStats,
+  workgroup,
+  workgroupMember,
   workspace,
 } from '@sim/db/schema'
 import { createLogger } from '@sim/logger'
@@ -41,6 +43,52 @@ function buildActiveOrganizationWorkspaceCondition(organizationId: string) {
     eq(workspace.workspaceMode, 'organization'),
     isNull(workspace.archivedAt)
   )
+}
+
+class LastWorkgroupAdminError extends Error {
+  constructor() {
+    super('Cannot remove the last workgroup admin')
+  }
+}
+
+/** Workspace permissions and workgroup membership are independent access grants. */
+async function revokeWorkgroupMemberships(tx: DbOrTx, organizationId: string, userId: string) {
+  const removed = await tx
+    .delete(workgroupMember)
+    .where(
+      and(eq(workgroupMember.organizationId, organizationId), eq(workgroupMember.userId, userId))
+    )
+    .returning({ id: workgroupMember.workgroupId, role: workgroupMember.role })
+
+  const adminIds = removed.filter((row) => row.role === 'admin').map((row) => row.id)
+  if (adminIds.length) {
+    /** Serialize concurrent departures before checking the last-admin invariant. */
+    const activeGroups = await tx
+      .select({ id: workgroup.id })
+      .from(workgroup)
+      .where(
+        and(
+          eq(workgroup.organizationId, organizationId),
+          inArray(workgroup.id, adminIds),
+          isNull(workgroup.archivedAt)
+        )
+      )
+      .orderBy(workgroup.id)
+      .for('update')
+    const remaining = await tx
+      .select({ id: workgroupMember.workgroupId })
+      .from(workgroupMember)
+      .where(
+        and(
+          eq(workgroupMember.organizationId, organizationId),
+          inArray(workgroupMember.workgroupId, adminIds),
+          eq(workgroupMember.role, 'admin')
+        )
+      )
+    const managed = new Set(remaining.map((row) => row.id))
+    if (activeGroups.some((row) => !managed.has(row.id))) throw new LastWorkgroupAdminError()
+  }
+  return new Set(removed.map((row) => row.id))
 }
 
 /**
@@ -909,7 +957,7 @@ export async function removeUserFromOrganization(
       .where(and(eq(member.id, memberId), eq(member.organizationId, organizationId)))
       .limit(1)
 
-    if (!existingMember) {
+    if (!existingMember || existingMember.userId !== userId) {
       return { success: false, error: 'Member not found', billingActions }
     }
 
@@ -925,7 +973,14 @@ export async function removeUserFromOrganization(
     } = await db.transaction(async (tx) => {
       const deletedMember = await tx
         .delete(member)
-        .where(and(eq(member.id, memberId), ne(member.role, 'owner')))
+        .where(
+          and(
+            eq(member.id, memberId),
+            eq(member.organizationId, organizationId),
+            eq(member.userId, userId),
+            ne(member.role, 'owner')
+          )
+        )
         .returning({ id: member.id })
 
       if (deletedMember.length === 0) {
@@ -982,8 +1037,9 @@ export async function removeUserFromOrganization(
             .returning({ id: invitation.id })
         : []
 
+      const removedGroups = await revokeWorkgroupMemberships(tx, organizationId, userId)
       const orgWorkspaces = await tx
-        .select({ id: workspace.id })
+        .select({ id: workspace.id, workgroupId: workspace.workgroupId })
         .from(workspace)
         .where(buildActiveOrganizationWorkspaceCondition(organizationId))
 
@@ -996,6 +1052,9 @@ export async function removeUserFromOrganization(
         }
       }
 
+      const groupWorkspaceIds = orgWorkspaces
+        .filter((row) => row.workgroupId && removedGroups.has(row.workgroupId))
+        .map((row) => row.id)
       const workspaceIds = orgWorkspaces.map((w) => w.id)
 
       const reassignedWorkspaceIds = await reassignOwnedOrganizationWorkspacesTx({
@@ -1033,7 +1092,11 @@ export async function removeUserFromOrganization(
 
       return {
         workspaceIdsToRevoke: [
-          ...new Set([...deletedPerms.map((row) => row.entityId), ...reassignedWorkspaceIds]),
+          ...new Set([
+            ...groupWorkspaceIds,
+            ...deletedPerms.map((row) => row.entityId),
+            ...reassignedWorkspaceIds,
+          ]),
         ],
         usageCaptured: capturedUsage,
         credentialMembershipsRevoked,
@@ -1103,6 +1166,9 @@ export async function removeUserFromOrganization(
 
     return { success: true, billingActions }
   } catch (error) {
+    if (error instanceof LastWorkgroupAdminError) {
+      return { success: false, error: error.message, billingActions }
+    }
     logger.error('Failed to remove user from organization', {
       userId,
       organizationId,
@@ -1142,18 +1208,21 @@ export async function removeExternalUserFromOrganizationWorkspaces(params: {
     }
 
     const {
+      groupsRevoked,
       workspaceAccessRevoked,
       permissionGroupsRevoked,
       credentialMembershipsRevoked,
       pendingInvitationsCancelled,
     } = await db.transaction(async (tx) => {
+      const removedGroups = await revokeWorkgroupMemberships(tx, organizationId, userId)
       const orgWorkspaces = await tx
-        .select({ id: workspace.id })
+        .select({ id: workspace.id, workgroupId: workspace.workgroupId })
         .from(workspace)
         .where(buildActiveOrganizationWorkspaceCondition(organizationId))
 
       if (orgWorkspaces.length === 0) {
         return {
+          groupsRevoked: removedGroups.size,
           workspaceAccessRevoked: 0,
           permissionGroupsRevoked: 0,
           credentialMembershipsRevoked: 0,
@@ -1161,6 +1230,9 @@ export async function removeExternalUserFromOrganizationWorkspaces(params: {
         }
       }
 
+      const groupWorkspaceIds = orgWorkspaces
+        .filter((row) => row.workgroupId && removedGroups.has(row.workgroupId))
+        .map((row) => row.id)
       const workspaceIds = orgWorkspaces.map((w) => w.id)
       const [targetUser] = await tx
         .select({ email: user.email })
@@ -1218,7 +1290,9 @@ export async function removeExternalUserFromOrganizationWorkspaces(params: {
         : []
 
       return {
+        groupsRevoked: removedGroups.size,
         workspaceAccessRevoked: new Set([
+          ...groupWorkspaceIds,
           ...deletedPermissions.map((row) => row.entityId),
           ...reassignedWorkspaceIds,
         ]).size,
@@ -1229,6 +1303,7 @@ export async function removeExternalUserFromOrganizationWorkspaces(params: {
     })
 
     if (
+      groupsRevoked === 0 &&
       workspaceAccessRevoked === 0 &&
       permissionGroupsRevoked === 0 &&
       credentialMembershipsRevoked === 0 &&
@@ -1268,7 +1343,10 @@ export async function removeExternalUserFromOrganizationWorkspaces(params: {
     })
     return {
       success: false,
-      error: 'Failed to remove external canvas member',
+      error:
+        error instanceof LastWorkgroupAdminError
+          ? error.message
+          : 'Failed to remove external canvas member',
       workspaceAccessRevoked: 0,
       permissionGroupsRevoked: 0,
       credentialMembershipsRevoked: 0,

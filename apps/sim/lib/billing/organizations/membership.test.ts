@@ -12,13 +12,13 @@ const {
   txSelectWhereCalls,
   updateResults,
 } = vi.hoisted(() => ({
-    dbSelectResults: [] as unknown[],
-    deleteResults: [] as unknown[],
-    insertOnConflictResults: [] as unknown[],
-    transactionMock: vi.fn(),
-    txSelectWhereCalls: [] as unknown[],
-    updateResults: [] as unknown[],
-  }))
+  dbSelectResults: [] as unknown[],
+  deleteResults: [] as unknown[],
+  insertOnConflictResults: [] as unknown[],
+  transactionMock: vi.fn(),
+  txSelectWhereCalls: [] as unknown[],
+  updateResults: [] as unknown[],
+}))
 
 function shiftQueue<T>(queue: T[], fallback: T): T {
   return queue.length > 0 ? queue.shift()! : fallback
@@ -141,7 +141,19 @@ vi.mock('@sim/db/schema', () => ({
   subscription: { referenceId: 'subscription.referenceId', status: 'subscription.status' },
   user: { email: 'user.email', id: 'user.id' },
   userStats: { billingBlockedReason: 'userStats.billingBlockedReason', userId: 'userStats.userId' },
+  workgroup: {
+    id: 'workgroup.id',
+    organizationId: 'workgroup.organizationId',
+    archivedAt: 'workgroup.archivedAt',
+  },
+  workgroupMember: {
+    userId: 'workgroupMember.userId',
+    organizationId: 'workgroupMember.organizationId',
+    workgroupId: 'workgroupMember.workgroupId',
+    role: 'workgroupMember.role',
+  },
   workspace: {
+    workgroupId: 'workspace.workgroupId',
     archivedAt: 'workspace.archivedAt',
     billedAccountUserId: 'workspace.billedAccountUserId',
     id: 'workspace.id',
@@ -204,7 +216,10 @@ vi.mock('@/lib/core/outbox/service', () => ({
   enqueueOutboxEvent: vi.fn(),
 }))
 
-import { removeExternalUserFromOrganizationWorkspaces } from '@/lib/billing/organizations/membership'
+import {
+  removeExternalUserFromOrganizationWorkspaces,
+  removeUserFromOrganization,
+} from '@/lib/billing/organizations/membership'
 
 describe('removeExternalUserFromOrganizationWorkspaces', () => {
   beforeEach(() => {
@@ -245,7 +260,7 @@ describe('removeExternalUserFromOrganizationWorkspaces', () => {
       }
 
       const txUpdateResults: unknown[] = [[{ id: 'ws-1' }], undefined]
-      const txDeleteResults: unknown[] = [[], []]
+      const txDeleteResults: unknown[] = [[], [], []]
       const txInsertResults: unknown[] = [undefined]
 
       const createUpdateChain = () => {
@@ -322,5 +337,67 @@ describe('removeExternalUserFromOrganizationWorkspaces', () => {
         { kind: 'isNull', value: 'workspace.archivedAt' },
       ],
     })
+  })
+})
+
+describe('removeUserFromOrganization', () => {
+  const params = { userId: 'u1', organizationId: 'org-1', memberId: 'm1', skipBillingLogic: true }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    dbSelectResults.length = 0
+  })
+
+  it('revokes only the departing user’s groups even without active workspaces', async () => {
+    dbSelectResults.push([{ id: 'm1', userId: 'u1', role: 'member' }])
+    const where = vi.fn(() => ({ returning: async () => [{ id: 'g1', role: 'member' }] }))
+    const remove = vi.fn(() => ({ where }))
+    transactionMock.mockImplementationOnce((callback) =>
+      callback({
+        delete: remove,
+        select: () => ({ from: () => ({ where: () => ({ length: 0, limit: async () => [] }) }) }),
+      })
+    )
+    const result = await removeUserFromOrganization(params)
+    expect(result.success).toBe(true)
+    expect(remove).toHaveBeenCalledWith(
+      expect.objectContaining({ workgroupId: 'workgroupMember.workgroupId' })
+    )
+    expect(where).toHaveBeenNthCalledWith(2, {
+      kind: 'and',
+      args: [
+        { kind: 'eq', left: 'workgroupMember.organizationId', right: 'org-1' },
+        { kind: 'eq', left: 'workgroupMember.userId', right: 'u1' },
+      ],
+    })
+  })
+
+  it('fails the transaction if an active group would have no administrator', async () => {
+    dbSelectResults.push([{ id: 'm1', userId: 'u1', role: 'admin' }])
+    const deleted = [[{ id: 'm1' }], [{ id: 'g1', role: 'admin' }]]
+    const lock = vi.fn(async () => [{ id: 'g1' }])
+    const select = vi
+      .fn()
+      .mockReturnValueOnce({ from: () => ({ where: () => ({ limit: async () => [] }) }) })
+      .mockReturnValueOnce({ from: () => ({ where: () => ({ orderBy: () => ({ for: lock }) }) }) })
+      .mockReturnValueOnce({ from: () => ({ where: async () => [] }) })
+    transactionMock.mockImplementationOnce((callback) =>
+      callback({
+        delete: () => ({ where: () => ({ returning: async () => deleted.shift() }) }),
+        select,
+      })
+    )
+    const result = await removeUserFromOrganization(params)
+    expect(lock).toHaveBeenCalledWith('update')
+    expect(result).toMatchObject({
+      success: false,
+      error: 'Cannot remove the last workgroup admin',
+    })
+  })
+
+  it('rejects a mismatched membership before revoking any grants', async () => {
+    dbSelectResults.push([{ id: 'm1', userId: 'u2', role: 'member' }])
+    expect((await removeUserFromOrganization(params)).success).toBe(false)
+    expect(transactionMock).not.toHaveBeenCalled()
   })
 })
