@@ -189,11 +189,13 @@ export function useCollaborativeWorkflow() {
       emitWorkflowOperation,
       emitSubblockUpdate,
       emitVariableUpdate,
-      registeredWorkflowId
+      registeredWorkflowId,
+      session?.user?.id ?? 'unknown'
     )
 
     rehydratePersistedOperationQueue()
   }, [
+    session?.user?.id,
     activeWorkflowId,
     currentWorkflowId,
     emitWorkflowOperation,

@@ -150,6 +150,7 @@ import { useVideoFrameSelectionStore } from '@/stores/content/video-frame-select
 import { useContentCanvasSelectionStore } from '@/stores/copilot/content-canvas-selection/store'
 import { defaultWorkflowExecutionState, useExecutionStore } from '@/stores/execution'
 import { useNotificationStore } from '@/stores/notifications'
+import { restoreClosedTextDrafts } from '@/stores/operation-queue/store'
 import { usePanelEditorStore } from '@/stores/panel'
 import { useUndoRedoStore } from '@/stores/undo-redo'
 import { useVariablesModalStore } from '@/stores/variables/modal'
@@ -1088,6 +1089,16 @@ const WorkflowContent = React.memo(
       undo,
       redo,
     } = useCollaborativeWorkflow()
+
+    useEffect(() => {
+      if (isWorkflowReady && effectivePermissions.canEdit && !embedded && userId !== 'unknown') {
+        restoreClosedTextDrafts(userId, workflowIdParam, (blockId, html) => {
+          if (useWorkflowStore.getState().blocks[blockId]) {
+            useSubBlockStore.getState().setValue(blockId, 'contentHtml', html)
+          }
+        })
+      }
+    }, [isWorkflowReady, effectivePermissions.canEdit, embedded, userId, workflowIdParam])
 
     const updateBlockPosition = useCallback(
       (id: string, position: { x: number; y: number }) => {

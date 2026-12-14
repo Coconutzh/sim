@@ -1,5 +1,6 @@
 import { createLogger } from '@sim/logger'
 import { create } from 'zustand'
+import { isTextDraft, readTextDrafts, removeTextDraft, saveTextDrafts } from './text-drafts'
 import type { OperationQueueState, QueuedOperation } from './types'
 
 function isBlockStillPresent(blockId: string | undefined): boolean {
@@ -160,7 +161,20 @@ function schedulePersistOperations(operations: QueuedOperation[]): void {
 }
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('pagehide', flushPendingPersistOperations)
+  window.addEventListener('beforeunload', (event) => {
+    if (!useOperationQueueStore.getState().operations.some(isTextDraft)) return
+    event.preventDefault()
+    event.returnValue = true
+  })
+  window.addEventListener('pagehide', (event) => {
+    flushPendingPersistOperations()
+    if (event.persisted) return
+    try {
+      saveTextDrafts(window.localStorage, useOperationQueueStore.getState().operations)
+    } catch {
+      logger.warn('Local draft storage is unavailable')
+    }
+  })
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       flushPendingPersistOperations()
@@ -208,8 +222,29 @@ function clearOperationTimers(operationId: string): void {
   }
 }
 
+export function restoreClosedTextDrafts(
+  userId: string,
+  workflowId: string,
+  onRestore?: (blockId: string, html: string) => void
+) {
+  try {
+    const drafts = readTextDrafts(window.localStorage, userId, workflowId)
+    /** The sender does not receive its own unchanged broadcast. Restore its local view too. */
+    for (const draft of drafts) {
+      const { blockId, value } = draft.operation.payload
+      onRestore?.(blockId, value)
+    }
+    restoreOperations(drafts.map((op) => ({ ...op, status: 'pending', retryCount: 0 })))
+  } catch {
+    logger.warn('Could not read local text drafts')
+  }
+}
+
 export function rehydratePersistedOperationQueue(): void {
-  const persistedOperations = loadPersistedOperations()
+  restoreOperations(loadPersistedOperations())
+}
+
+function restoreOperations(persistedOperations: QueuedOperation[]) {
   if (persistedOperations.length === 0) return
 
   const state = useOperationQueueStore.getState()
@@ -267,8 +302,10 @@ export function registerEmitFunctions(
     operationId: string | undefined,
     workflowId: string
   ) => void,
-  workflowId: string | null
+  workflowId: string | null,
+  userId?: string
 ) {
+  currentUserId = userId
   emitWorkflowOperation = workflowEmit
   emitSubblockUpdate = subblockEmit
   emitVariableUpdate = variableEmit
@@ -278,7 +315,12 @@ export function registerEmitFunctions(
   }
 }
 
+let currentUserId: string | undefined
 let currentRegisteredWorkflowId: string | null = null
+
+export function isWorkflowRoomConnected(workflowId: string | null) {
+  return Boolean(workflowId && workflowId === currentRegisteredWorkflowId)
+}
 
 export const useOperationQueueStore = create<OperationQueueState>((set, get) => ({
   operations: loadPersistedOperations(),
@@ -569,7 +611,10 @@ export const useOperationQueueStore = create<OperationQueueState>((set, get) => 
     }
 
     const nextOperation = state.operations.find(
-      (op) => op.status === 'pending' && op.workflowId === currentRegisteredWorkflowId
+      (op) =>
+        op.status === 'pending' &&
+        op.workflowId === currentRegisteredWorkflowId &&
+        (!currentUserId || op.userId === currentUserId)
     )
     if (!nextOperation) {
       return
@@ -839,6 +884,25 @@ export const useOperationQueueStore = create<OperationQueueState>((set, get) => 
 
 useOperationQueueStore.subscribe((state, previousState) => {
   if (state.operations === previousState.operations) return
+  if (typeof window !== 'undefined') {
+    const latest = state.operations.at(-1)
+    if (latest && isTextDraft(latest) && !isWorkflowRoomConnected(latest.workflowId)) {
+      try {
+        saveTextDrafts(window.localStorage, [latest])
+      } catch {
+        logger.warn('Local draft storage unavailable')
+      }
+    }
+    const retained = new Set(state.operations.map((op) => op.id))
+    for (const op of previousState.operations) {
+      if (!isTextDraft(op) || retained.has(op.id)) continue
+      try {
+        removeTextDraft(window.localStorage, op.id)
+      } catch {
+        logger.warn('Local draft cleanup unavailable')
+      }
+    }
+  }
   schedulePersistOperations(state.operations)
 })
 

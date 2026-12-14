@@ -160,7 +160,11 @@ export const workflowStateSchema = z.object({
   metadata: z
     .object({
       name: z.string().optional(),
-      description: z.string().optional(),
+      description: z
+        .string()
+        .nullable()
+        .transform((value) => value ?? '')
+        .optional(),
       accessScope: z.enum(['workspace', 'published_summary']).optional(),
     })
     .optional(),

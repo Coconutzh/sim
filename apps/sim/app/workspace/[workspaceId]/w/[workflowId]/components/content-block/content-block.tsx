@@ -46,7 +46,6 @@ import {
 import { useParams, useRouter } from 'next/navigation'
 import { Handle, type NodeProps, Position, useReactFlow, useViewport } from 'reactflow'
 import { Button, Input, toast } from '@/components/emcn'
-import { getWorkflowNormalizedStateContract } from '@/lib/api/contracts/workflows'
 import { requestJson } from '@/lib/api/client/request'
 import type { ContentCanvasModelAvailabilitySnapshot } from '@/lib/api/contracts/content-canvas'
 import type { ImageOutpaintAspectRatio } from '@/lib/api/contracts/media-images'
@@ -63,6 +62,7 @@ import type {
   ProductionShowcaseSourceNodeVariant,
 } from '@/lib/api/contracts/production-showcase-items'
 import type { ProductionTaskAttachmentInput } from '@/lib/api/contracts/production-tasks'
+import { getWorkflowNormalizedStateContract } from '@/lib/api/contracts/workflows'
 import { getContentCanvasModelsByFamily } from '@/lib/content-canvas/model-catalog'
 import { cn } from '@/lib/core/utils/cn'
 import { resolveUserFileUrl } from '@/lib/core/utils/user-file'
@@ -229,6 +229,7 @@ import { useCanvasViewport } from '@/hooks/use-canvas-viewport'
 import { useCollaborativeWorkflow } from '@/hooks/use-collaborative-workflow'
 import { useContentReferenceSelectionStore } from '@/stores/content/content-reference-selection/store'
 import { useVideoFrameSelectionStore } from '@/stores/content/video-frame-selection/store'
+import { isWorkflowRoomConnected } from '@/stores/operation-queue/store'
 import { usePanelEditorStore } from '@/stores/panel'
 import { useWorkflowRegistry } from '@/stores/workflows/registry/store'
 import { EMPTY_SUBBLOCK_VALUES, useSubBlockStore } from '@/stores/workflows/subblock/store'
@@ -1231,6 +1232,20 @@ function TextContentCard({
     return nextHtml
   }, [onChangeHtml])
 
+  /** Commit the active editor before the queue's unload warning and pagehide snapshot. */
+  useEffect(() => {
+    if (!isEditing || !canEdit || isPreview) return
+    const flushEditor = () => {
+      if (editorRef.current && editBase.current !== null) syncDraftFromEditor()
+    }
+    window.addEventListener('beforeunload', flushEditor, true)
+    window.addEventListener('pagehide', flushEditor, true)
+    return () => {
+      window.removeEventListener('beforeunload', flushEditor, true)
+      window.removeEventListener('pagehide', flushEditor, true)
+    }
+  }, [isEditing, canEdit, isPreview, syncDraftFromEditor])
+
   const applyEditorCommand = useCallback(
     (command: string, value?: string) => {
       if (!editorRef.current) return
@@ -1420,6 +1435,10 @@ function TextContentCard({
             tabIndex={0}
             suppressContentEditableWarning
             onInput={() => {
+              if (!isWorkflowRoomConnected(useWorkflowRegistry.getState().activeWorkflowId)) {
+                syncDraftFromEditor()
+                return
+              }
               setDraftHtml(normalizeContentHtml(editorRef.current?.innerHTML ?? DEFAULT_TEXT_HTML))
             }}
             onBlur={() => {
@@ -6339,17 +6358,23 @@ export const ContentBlock = memo(function ContentBlock({
           />
         ))}
 
+      {/* React Flow measures endpoints on mount, even while edit controls are hidden. */}
+      {!data.isPreview &&
+        !data.isEmbedded &&
+        (['left', 'right'] as const).map((anchor) => (
+          <Handle
+            key={`source-${anchor}`}
+            id={getContentReferenceSourceHandleId(anchor)}
+            type='source'
+            position={anchor === 'left' ? Position.Left : Position.Right}
+            isConnectable={false}
+            className={HIDDEN_CONTENT_HANDLE_CLASSNAME}
+          />
+        ))}
       {showContentReferenceHandles && (
         <>
           {(['left', 'right'] as const).map((anchor) => (
             <Fragment key={anchor}>
-              <Handle
-                id={getContentReferenceSourceHandleId(anchor)}
-                type='source'
-                position={anchor === 'left' ? Position.Left : Position.Right}
-                isConnectable={false}
-                className={HIDDEN_CONTENT_HANDLE_CLASSNAME}
-              />
               <button
                 type='button'
                 aria-label={

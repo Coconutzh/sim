@@ -256,8 +256,11 @@ export function useWorkspacePermissionsQuery(
     queryKey: workspaceKeys.permissions(workspaceId ?? ''),
     queryFn: ({ signal }) => fetchWorkspacePermissions(workspaceId as string, signal),
     enabled: Boolean(workspaceId) && enabled,
-    staleTime: 30 * 1000,
-    placeholderData: keepPreviousData,
+    /** Refresh permissions on active tabs without carrying permissions across workspaces. */
+    staleTime: 0,
+    refetchInterval: 10_000,
+    refetchOnWindowFocus: 'always',
+    refetchOnReconnect: 'always',
   })
 }
 
