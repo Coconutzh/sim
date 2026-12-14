@@ -5,6 +5,14 @@ import type { AuthenticatedSocket } from '@/middleware/auth'
 import type { IRoomManager } from '@/rooms'
 
 const { transaction } = vi.hoisted(() => ({ transaction: vi.fn() }))
+const { currentAccess } = vi.hoisted(() => ({
+  currentAccess: vi.fn().mockResolvedValue({ hasAccess: true, role: 'write' }),
+}))
+vi.mock('@/middleware/permissions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/middleware/permissions')>()),
+  verifyWorkflowAccess: currentAccess,
+}))
+
 vi.mock('@sim/db', () => ({
   db: {
     select: () => ({ from: () => ({ where: () => ({ limit: () => [{ id: 'w' }] }) }) }),

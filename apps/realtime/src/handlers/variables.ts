@@ -5,7 +5,7 @@ import { VARIABLE_OPERATIONS } from '@sim/realtime-protocol/constants'
 import { assertWorkflowMutable, WorkflowLockedError } from '@sim/workflow-authz'
 import { eq } from 'drizzle-orm'
 import type { AuthenticatedSocket } from '@/middleware/auth'
-import { checkRolePermission } from '@/middleware/permissions'
+import { checkRolePermission, verifyWorkflowAccess } from '@/middleware/permissions'
 import type { IRoomManager } from '@/rooms'
 
 const logger = createLogger('VariablesHandlers')
@@ -123,7 +123,12 @@ export function setupVariablesHandlers(socket: AuthenticatedSocket, roomManager:
         return
       }
 
-      const permissionCheck = checkRolePermission(userPresence.role, VARIABLE_OPERATIONS.UPDATE)
+      // Room presence is a snapshot. Membership can change without a reconnect.
+      const access = await verifyWorkflowAccess(session.userId, workflowId)
+      const permissionCheck = checkRolePermission(
+        access.hasAccess ? (access.role ?? 'read') : 'read',
+        VARIABLE_OPERATIONS.UPDATE
+      )
       if (!permissionCheck.allowed) {
         socket.emit('operation-forbidden', {
           type: 'INSUFFICIENT_PERMISSIONS',

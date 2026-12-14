@@ -14,7 +14,7 @@ import { assertWorkflowMutable, WorkflowLockedError } from '@sim/workflow-authz'
 import { ZodError } from 'zod'
 import { persistWorkflowOperation } from '@/database/operations'
 import type { AuthenticatedSocket } from '@/middleware/auth'
-import { checkRolePermission } from '@/middleware/permissions'
+import { checkRolePermission, verifyWorkflowAccess } from '@/middleware/permissions'
 import type { IRoomManager, UserSession } from '@/rooms'
 
 const logger = createLogger('OperationsHandlers')
@@ -116,10 +116,15 @@ export function setupOperationsHandlers(socket: AuthenticatedSocket, roomManager
 
       await roomManager.updateUserActivity(workflowId, socket.id, { lastActivity: Date.now() })
 
-      const permissionCheck = checkRolePermission(userPresence.role, operation)
+      // Room presence is a snapshot. Membership can change without a reconnect.
+      const access = await verifyWorkflowAccess(session.userId, workflowId)
+      const permissionCheck = checkRolePermission(
+        access.hasAccess ? (access.role ?? 'read') : 'read',
+        operation
+      )
       if (!permissionCheck.allowed) {
         logger.warn(
-          `User ${session.userId} (role: ${userPresence.role}) forbidden from ${operation} on ${target}`
+          `User ${session.userId} (role: ${access.role}) forbidden from ${operation} on ${target}`
         )
         emitOperationError({
           type: 'INSUFFICIENT_PERMISSIONS',

@@ -14,6 +14,14 @@ const { mockPersistWorkflowOperation, mockAssertWorkflowMutable } = vi.hoisted((
   mockAssertWorkflowMutable: vi.fn(),
 }))
 
+const { currentAccess } = vi.hoisted(() => ({
+  currentAccess: vi.fn().mockResolvedValue({ hasAccess: true, role: 'write' }),
+}))
+vi.mock('@/middleware/permissions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/middleware/permissions')>()),
+  verifyWorkflowAccess: currentAccess,
+}))
+
 vi.mock('@sim/logger', () => ({
   createLogger: vi.fn().mockReturnValue({
     info: vi.fn(),
@@ -129,8 +137,27 @@ describe('setupOperationsHandlers', () => {
     mockAssertWorkflowMutable.mockResolvedValue(undefined)
   })
 
+  it('checks the current role after a writer is demoted without leaving the room', async () => {
+    const { handlers, socket, roomEmit } = createSocket()
+    const roomManager = createRoomManager(createPresence('write'))
+    setupOperationsHandlers(
+      socket as unknown as Parameters<typeof setupOperationsHandlers>[0],
+      roomManager
+    )
+    currentAccess.mockResolvedValueOnce({ hasAccess: true, role: 'read' })
+    await handlers['workflow-operation'](createPositionOperation(true))
+    expect(currentAccess).toHaveBeenCalledWith('user-1', 'workflow-1')
+    expect(socket.emit).toHaveBeenCalledWith(
+      'operation-forbidden',
+      expect.objectContaining({ type: 'INSUFFICIENT_PERMISSIONS' })
+    )
+    expect(roomEmit).not.toHaveBeenCalled()
+    expect(mockPersistWorkflowOperation).not.toHaveBeenCalled()
+  })
+
   it('denies non-committed position broadcasts for read-only users', async () => {
     const { handlers, socket, roomEmit } = createSocket()
+    currentAccess.mockResolvedValueOnce({ hasAccess: true, role: 'read' })
     const roomManager = createRoomManager(createPresence('read'))
 
     setupOperationsHandlers(

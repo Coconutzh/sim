@@ -8,7 +8,7 @@ import { isWorkflowBlockProtected } from '@sim/workflow-types/workflow'
 import { and, eq } from 'drizzle-orm'
 import { resolveContentEdit } from '@/handlers/content-edit'
 import type { AuthenticatedSocket } from '@/middleware/auth'
-import { checkRolePermission } from '@/middleware/permissions'
+import { checkRolePermission, verifyWorkflowAccess } from '@/middleware/permissions'
 import type { IRoomManager } from '@/rooms'
 
 const logger = createLogger('SubblocksHandlers')
@@ -144,7 +144,12 @@ export function setupSubblocksHandlers(socket: AuthenticatedSocket, roomManager:
         return
       }
 
-      const permissionCheck = checkRolePermission(userPresence.role, SUBBLOCK_OPERATIONS.UPDATE)
+      // Room presence is a snapshot. Membership can change without a reconnect.
+      const access = await verifyWorkflowAccess(session.userId, workflowId)
+      const permissionCheck = checkRolePermission(
+        access.hasAccess ? (access.role ?? 'read') : 'read',
+        SUBBLOCK_OPERATIONS.UPDATE
+      )
       if (!permissionCheck.allowed) {
         socket.emit('operation-forbidden', {
           type: 'INSUFFICIENT_PERMISSIONS',
