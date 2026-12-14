@@ -4,11 +4,15 @@ import type {
   HermesPresentationArtifactErrorCode,
   ParsedHermesPresentationArtifactUploadBody,
 } from '@/lib/api/contracts/internal/hermes-presentation-artifacts'
+import { getMediaCreditQuote } from '@/lib/credits/media-pricing'
+import {
+  getCreditWallet,
+  getReservedCreditsForOperation,
+  settleCredits,
+} from '@/lib/credits/wallet'
+import { getPptxSlideCount } from '@/lib/presentation/pptx-slide-count'
 import { uploadWorkspaceFile } from '@/lib/uploads/contexts/workspace'
 import { getWorkspaceMembershipAccess } from '@/app/api/workflows/utils'
-import { getPptxSlideCount } from '@/lib/presentation/pptx-slide-count'
-import { getMediaCreditQuote } from '@/lib/credits/media-pricing'
-import { getCreditWallet, getReservedCreditsForOperation, settleCredits } from '@/lib/credits/wallet'
 import type { UserFile } from '@/executor/types'
 
 const logger = createLogger('HermesPresentationArtifacts')
@@ -176,13 +180,23 @@ export async function storeHermesPresentationArtifact(
     maxBytes: MAX_PPTX_BYTES,
   })
   const pptxFileName = ensureExtension(pptx.fileName, '.pptx')
-  const actualSlideCount = await getPptxSlideCount(pptx.buffer)
+  const actualSlideCount = await getPptxSlideCount(pptx.buffer).catch(() => {
+    throw new HermesPresentationArtifactError(
+      'PRESENTATION_FILE_INVALID',
+      'Invalid PPTX package or missing slides'
+    )
+  })
   if (body.creditOperationId && !(await getCreditWallet(body.userId)).isUnlimited) {
-    const expectedCredits = getMediaCreditQuote({
-      capability: 'presentation',
-      modelId: 'gpt-image-2',
-    }) * actualSlideCount
-    const reservedCredits = await getReservedCreditsForOperation(body.creditOperationId, body.userId, body.workspaceId)
+    const expectedCredits =
+      getMediaCreditQuote({
+        capability: 'presentation',
+        modelId: 'gpt-image-2',
+      }) * actualSlideCount
+    const reservedCredits = await getReservedCreditsForOperation(
+      body.creditOperationId,
+      body.userId,
+      body.workspaceId
+    )
     if (reservedCredits < expectedCredits) {
       throw new HermesPresentationArtifactError(
         'PRESENTATION_FILE_INVALID',

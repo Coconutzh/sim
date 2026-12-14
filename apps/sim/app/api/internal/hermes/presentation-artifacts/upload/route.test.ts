@@ -1,6 +1,7 @@
 /**
  * @vitest-environment node
  */
+import JSZip from 'jszip'
 import { NextRequest } from 'next/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -128,12 +129,27 @@ describe('Hermes presentation artifact upload route', () => {
     )
   })
 
+  it('rejects a malformed presentation before writing any files', async () => {
+    const response = await POST(
+      buildRequest({ token: 'h'.repeat(32), body: JSON.stringify(validBody()) })
+    )
+    expect(response.status).toBe(400)
+    expect(mockUploadWorkspaceFile).not.toHaveBeenCalled()
+  })
+
   it('uploads pptx, cover image, and manifest into workspace storage', async () => {
+    const zip = new JSZip()
+    zip.file('ppt/presentation.xml', '<p:presentation/>')
+    for (let i = 1; i <= 2; i++) zip.file(`ppt/slides/slide${i}.xml`, '<p:sld/>')
+    const bytes = await zip.generateAsync({ type: 'nodebuffer' })
+    const input = validBody()
+    input.pptx.base64 = bytes.toString('base64')
+    input.pptx.size = bytes.length
     const response = await POST(
       buildRequest({
         token: 'h'.repeat(32),
         traceId: 'trace-header',
-        body: JSON.stringify(validBody()),
+        body: JSON.stringify(input),
       })
     )
     const payload = await response.json()
@@ -148,7 +164,7 @@ describe('Hermes presentation artifact upload route', () => {
       manifest: {
         title: 'AI 项目汇报',
         source: 'codex-ppt-skill',
-        slideCount: 8,
+        slideCount: 2,
         selectedStyle: '科研答辩风',
         targetNodeId: 'ppt-node-1',
       },
@@ -159,7 +175,7 @@ describe('Hermes presentation artifact upload route', () => {
       1,
       'workspace-1',
       'user-1',
-      Buffer.from('pptx-bytes'),
+      bytes,
       'AI 项目汇报.pptx',
       PPTX_MIME
     )
