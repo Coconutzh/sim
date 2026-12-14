@@ -91,8 +91,22 @@ async function main() {
     logger.info(`Health check available at: http://localhost:${PORT}/health`)
   })
 
+  let shuttingDown = false
   const shutdown = async () => {
+    if (shuttingDown) return
+    shuttingDown = true
     logger.info('Shutting down Socket.IO server...')
+    setTimeout(() => {
+      logger.error('Forced shutdown after timeout')
+      process.exit(1)
+    }, SHUTDOWN_TIMEOUT_MS).unref()
+
+    // Stop accepting edits and signal transport loss before clearing room membership.
+    // Closing only the HTTP listener leaves upgraded WebSockets alive.
+    const closed = io.close()
+    // Bun's HTTP close callback may run after the last active handle disappears.
+    // Begin resource cleanup once Engine.IO has closed its upgraded connections.
+    io.engine.close()
 
     try {
       await roomManager.shutdown()
@@ -107,15 +121,9 @@ async function main() {
       logger.error('Error during Socket.IO adapter shutdown:', error)
     }
 
-    httpServer.close(() => {
-      logger.info('Socket.IO server closed')
-      process.exit(0)
-    })
-
-    setTimeout(() => {
-      logger.error('Forced shutdown after timeout')
-      process.exit(1)
-    }, SHUTDOWN_TIMEOUT_MS)
+    await closed
+    logger.info('Socket.IO server closed')
+    process.exit(0)
   }
 
   process.on('SIGINT', shutdown)

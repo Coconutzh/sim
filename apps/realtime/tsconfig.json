@@ -3,7 +3,9 @@
   "compilerOptions": {
     "baseUrl": ".",
     "paths": {
-      "@/*": ["src/*"]
+      "@/*": ["src/*"],
+      "next/server": ["../sim/node_modules/next/server"],
+      "stripe": ["../sim/node_modules/stripe"]
     }
   },
   "include": ["src/**/*"],

@@ -266,6 +266,7 @@ const BLOCK_OPERATIONS = {
 
 const BLOCKS_OPERATIONS = {
   BATCH_UPDATE_POSITIONS: 'batch-update-positions',
+  BATCH_TOGGLE_LOCKED: 'batch-toggle-locked',
   BATCH_ADD_BLOCKS: 'batch-add-blocks',
   BATCH_REMOVE_BLOCKS: 'batch-remove-blocks',
   BATCH_TOGGLE_ENABLED: 'batch-toggle-enabled',
