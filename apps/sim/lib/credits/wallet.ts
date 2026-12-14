@@ -53,20 +53,48 @@ export async function getCreditWallet(userId: string): Promise<CreditWalletSumma
 }
 
 /** Returns the currently reserved amount for one idempotent credit operation. */
-export async function getReservedCreditsForOperation(operationId: string, userId: string, workspaceId: string): Promise<number> {
-  const [reservation] = await db
-    .select({ reservedCredits: platformCreditLedger.reservedDelta })
+// Lock before checking for duplicate operations. The ledger and the balance
+// must commit together, including when release races with settlement.
+async function withLockedWallet<T>(
+  userId: string,
+  apply: (
+    tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+    wallet: typeof platformCreditWallet.$inferSelect
+  ) => Promise<T>
+) {
+  return db.transaction(async (tx) => {
+    await tx
+      .insert(platformCreditWallet)
+      .values({ id: generateId(), userId })
+      .onConflictDoNothing({ target: platformCreditWallet.userId })
+    const [wallet] = await tx
+      .select()
+      .from(platformCreditWallet)
+      .where(eq(platformCreditWallet.userId, userId))
+      .for('update')
+    if (!wallet) throw new Error('Failed to lock credit wallet')
+    return apply(tx, wallet)
+  })
+}
+
+export async function getReservedCreditsForOperation(
+  operationId: string,
+  userId: string,
+  workspaceId: string
+): Promise<number> {
+  const entries = await db
+    .select({ delta: platformCreditLedger.reservedDelta, event: platformCreditLedger.eventType })
     .from(platformCreditLedger)
     .where(
       and(
         eq(platformCreditLedger.operationId, operationId),
         eq(platformCreditLedger.actorUserId, userId),
         eq(platformCreditLedger.workspaceId, workspaceId),
-        eq(platformCreditLedger.capability, 'presentation'),
-        eq(platformCreditLedger.eventType, 'reserve')
+        eq(platformCreditLedger.capability, 'presentation')
       )
     )
-  return reservation?.reservedCredits ?? 0
+  if (entries.some((e) => e.event === 'settle' || e.event === 'release')) return 0
+  return entries.find((e) => e.event === 'reserve')?.delta ?? 0
 }
 
 export async function reserveCredits(params: {
@@ -80,49 +108,63 @@ export async function reserveCredits(params: {
   metadata?: Record<string, unknown>
 }): Promise<void> {
   if (await isPlatformAdministrator(params.userId)) return
-  const wallet = await ensureWallet(params.userId)
-  const existing = await db
-    .select({ id: platformCreditLedger.id })
-    .from(platformCreditLedger)
-    .where(
-      and(
-        eq(platformCreditLedger.operationId, params.operationId),
-        eq(platformCreditLedger.eventType, 'reserve')
+  if (!Number.isSafeInteger(params.credits) || params.credits <= 0)
+    throw new Error('Reserved credits must be a positive integer')
+  return withLockedWallet(params.userId, async (tx, wallet) => {
+    const existing = await tx
+      .select()
+      .from(platformCreditLedger)
+      .where(
+        and(
+          eq(platformCreditLedger.operationId, params.operationId),
+          eq(platformCreditLedger.eventType, 'reserve')
+        )
       )
-    )
-  if (existing.length > 0) return
+    if (existing.length) {
+      const prior = existing[0]
+      if (
+        prior.walletId !== wallet.id ||
+        prior.reservedDelta !== params.credits ||
+        prior.workspaceId !== (params.workspaceId ?? null) ||
+        prior.capability !== params.capability ||
+        prior.modelId !== params.modelId
+      )
+        throw new Error('Credit operation mismatch')
+      return
+    }
 
-  const updated = await db
-    .update(platformCreditWallet)
-    .set({
-      availableCredits: sql`${platformCreditWallet.availableCredits} - ${params.credits}`,
-      reservedCredits: sql`${platformCreditWallet.reservedCredits} + ${params.credits}`,
-      updatedAt: new Date(),
+    const updated = await tx
+      .update(platformCreditWallet)
+      .set({
+        availableCredits: sql`${platformCreditWallet.availableCredits} - ${params.credits}`,
+        reservedCredits: sql`${platformCreditWallet.reservedCredits} + ${params.credits}`,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(platformCreditWallet.id, wallet.id),
+          gte(platformCreditWallet.availableCredits, params.credits)
+        )
+      )
+      .returning({ availableCredits: platformCreditWallet.availableCredits })
+    if (updated.length === 0)
+      throw new InsufficientCreditsError(params.credits, wallet.availableCredits)
+
+    await tx.insert(platformCreditLedger).values({
+      id: generateId(),
+      walletId: wallet.id,
+      operationId: params.operationId,
+      eventType: 'reserve',
+      availableDelta: -params.credits,
+      reservedDelta: params.credits,
+      balanceAfter: updated[0].availableCredits,
+      actorUserId: params.userId,
+      workspaceId: params.workspaceId ?? null,
+      workflowId: params.workflowId ?? null,
+      capability: params.capability,
+      modelId: params.modelId,
+      metadata: params.metadata ?? null,
     })
-    .where(
-      and(
-        eq(platformCreditWallet.id, wallet.id),
-        gte(platformCreditWallet.availableCredits, params.credits)
-      )
-    )
-    .returning({ availableCredits: platformCreditWallet.availableCredits })
-  if (updated.length === 0)
-    throw new InsufficientCreditsError(params.credits, wallet.availableCredits)
-
-  await db.insert(platformCreditLedger).values({
-    id: generateId(),
-    walletId: wallet.id,
-    operationId: params.operationId,
-    eventType: 'reserve',
-    availableDelta: -params.credits,
-    reservedDelta: params.credits,
-    balanceAfter: updated[0].availableCredits,
-    actorUserId: params.userId,
-    workspaceId: params.workspaceId ?? null,
-    workflowId: params.workflowId ?? null,
-    capability: params.capability,
-    modelId: params.modelId,
-    metadata: params.metadata ?? null,
   })
 }
 
@@ -138,72 +180,83 @@ async function finishReservation(params: {
   metadata?: Record<string, unknown>
 }) {
   if (await isPlatformAdministrator(params.userId)) return
-  const wallet = await ensureWallet(params.userId)
-  const [reservation] = await db
-    .select()
-    .from(platformCreditLedger)
-    .where(
-      and(
-        eq(platformCreditLedger.operationId, params.operationId),
-        eq(platformCreditLedger.eventType, 'reserve')
+  return withLockedWallet(params.userId, async (tx, wallet) => {
+    const [reservation] = await tx
+      .select()
+      .from(platformCreditLedger)
+      .where(
+        and(
+          eq(platformCreditLedger.operationId, params.operationId),
+          eq(platformCreditLedger.eventType, 'reserve')
+        )
       )
+    if (!reservation) return
+    if (
+      reservation.walletId !== wallet.id ||
+      reservation.workspaceId !== (params.workspaceId ?? null) ||
+      reservation.capability !== params.capability
     )
-  if (!reservation) return
-  const existing = await db
-    .select({ id: platformCreditLedger.id })
-    .from(platformCreditLedger)
-    .where(
-      and(
-        eq(platformCreditLedger.operationId, params.operationId),
-        inArray(platformCreditLedger.eventType, ['settle', 'release'])
+      throw new Error('Credit reservation mismatch')
+    const existing = await tx
+      .select({ id: platformCreditLedger.id })
+      .from(platformCreditLedger)
+      .where(
+        and(
+          eq(platformCreditLedger.operationId, params.operationId),
+          inArray(platformCreditLedger.eventType, ['settle', 'release'])
+        )
       )
-    )
-  if (existing.length > 0) return
-  const reservedCredits = reservation.reservedDelta
-  const consumedCredits = params.eventType === 'settle' ? params.consumedCredits ?? reservedCredits : 0
-  if (!Number.isInteger(consumedCredits) || consumedCredits < 0) {
-    throw new Error('Consumed credits must be a non-negative integer')
-  }
-  const availableDelta =
-    params.eventType === 'release' ? reservedCredits : reservedCredits - consumedCredits
-  const updated = await db
-    .update(platformCreditWallet)
-    .set({
-      availableCredits:
-        availableDelta >= 0
-          ? sql`${platformCreditWallet.availableCredits} + ${availableDelta}`
-          : sql`${platformCreditWallet.availableCredits} - ${Math.abs(availableDelta)}`,
-      reservedCredits: sql`GREATEST(0, ${platformCreditWallet.reservedCredits} - ${reservedCredits})`,
-      totalConsumedCredits:
-        params.eventType === 'settle'
-          ? sql`${platformCreditWallet.totalConsumedCredits} + ${consumedCredits}`
-          : platformCreditWallet.totalConsumedCredits,
-      updatedAt: new Date(),
+    if (existing.length > 0) return
+    const reservedCredits = reservation.reservedDelta
+    if (wallet.reservedCredits < reservedCredits) throw new Error('Inconsistent credit reservation')
+    const consumedCredits =
+      params.eventType === 'settle' ? (params.consumedCredits ?? reservedCredits) : 0
+    if (!Number.isInteger(consumedCredits) || consumedCredits < 0) {
+      throw new Error('Consumed credits must be a non-negative integer')
+    }
+    const availableDelta =
+      params.eventType === 'release' ? reservedCredits : reservedCredits - consumedCredits
+    const updated = await tx
+      .update(platformCreditWallet)
+      .set({
+        availableCredits:
+          availableDelta >= 0
+            ? sql`${platformCreditWallet.availableCredits} + ${availableDelta}`
+            : sql`${platformCreditWallet.availableCredits} - ${Math.abs(availableDelta)}`,
+        reservedCredits: sql`GREATEST(0, ${platformCreditWallet.reservedCredits} - ${reservedCredits})`,
+        totalConsumedCredits:
+          params.eventType === 'settle'
+            ? sql`${platformCreditWallet.totalConsumedCredits} + ${consumedCredits}`
+            : platformCreditWallet.totalConsumedCredits,
+        updatedAt: new Date(),
+      })
+      .where(
+        availableDelta < 0
+          ? and(
+              eq(platformCreditWallet.id, wallet.id),
+              gte(platformCreditWallet.availableCredits, Math.abs(availableDelta))
+            )
+          : eq(platformCreditWallet.id, wallet.id)
+      )
+      .returning({ availableCredits: platformCreditWallet.availableCredits })
+    if (updated.length === 0) {
+      throw new InsufficientCreditsError(Math.abs(availableDelta), wallet.availableCredits)
+    }
+    await tx.insert(platformCreditLedger).values({
+      id: generateId(),
+      walletId: wallet.id,
+      operationId: params.operationId,
+      eventType: params.eventType,
+      availableDelta,
+      reservedDelta: -reservedCredits,
+      balanceAfter: updated[0].availableCredits,
+      actorUserId: params.userId,
+      workspaceId: params.workspaceId ?? null,
+      workflowId: params.workflowId ?? null,
+      capability: params.capability,
+      modelId: params.modelId,
+      metadata: params.metadata ?? null,
     })
-    .where(
-      availableDelta < 0
-        ? and(eq(platformCreditWallet.id, wallet.id), gte(platformCreditWallet.availableCredits, Math.abs(availableDelta)))
-        : eq(platformCreditWallet.id, wallet.id)
-    )
-    .returning({ availableCredits: platformCreditWallet.availableCredits })
-  if (updated.length === 0) {
-    const latest = await getCreditWallet(params.userId)
-    throw new InsufficientCreditsError(Math.abs(availableDelta), latest.availableCredits)
-  }
-  await db.insert(platformCreditLedger).values({
-    id: generateId(),
-    walletId: wallet.id,
-    operationId: params.operationId,
-    eventType: params.eventType,
-    availableDelta,
-    reservedDelta: -reservedCredits,
-    balanceAfter: updated[0].availableCredits,
-    actorUserId: params.userId,
-    workspaceId: params.workspaceId ?? null,
-    workflowId: params.workflowId ?? null,
-    capability: params.capability,
-    modelId: params.modelId,
-    metadata: params.metadata ?? null,
   })
 }
 
@@ -223,28 +276,29 @@ export async function adjustCredits(params: {
 }) {
   if (!Number.isInteger(params.amount) || params.amount === 0)
     throw new Error('Credit amount must be a non-zero integer')
-  const wallet = await ensureWallet(params.userId)
-  const updated = await db
-    .update(platformCreditWallet)
-    .set({
-      availableCredits:
-        params.amount > 0
-          ? sql`${platformCreditWallet.availableCredits} + ${params.amount}`
-          : sql`GREATEST(0, ${platformCreditWallet.availableCredits} + ${params.amount})`,
-      updatedAt: new Date(),
+  return withLockedWallet(params.userId, async (tx, wallet) => {
+    const updated = await tx
+      .update(platformCreditWallet)
+      .set({
+        availableCredits:
+          params.amount > 0
+            ? sql`${platformCreditWallet.availableCredits} + ${params.amount}`
+            : sql`GREATEST(0, ${platformCreditWallet.availableCredits} + ${params.amount})`,
+        updatedAt: new Date(),
+      })
+      .where(eq(platformCreditWallet.id, wallet.id))
+      .returning({ availableCredits: platformCreditWallet.availableCredits })
+    await tx.insert(platformCreditLedger).values({
+      id: generateId(),
+      walletId: wallet.id,
+      operationId: generateId(),
+      eventType: 'admin_adjust',
+      availableDelta: updated[0].availableCredits - wallet.availableCredits,
+      reservedDelta: 0,
+      balanceAfter: updated[0].availableCredits,
+      actorUserId: params.actorUserId,
+      metadata: { reason: params.reason },
     })
-    .where(eq(platformCreditWallet.id, wallet.id))
-    .returning({ availableCredits: platformCreditWallet.availableCredits })
-  await db.insert(platformCreditLedger).values({
-    id: generateId(),
-    walletId: wallet.id,
-    operationId: generateId(),
-    eventType: 'admin_adjust',
-    availableDelta: params.amount,
-    reservedDelta: 0,
-    balanceAfter: updated[0].availableCredits,
-    actorUserId: params.actorUserId,
-    metadata: { reason: params.reason },
+    return updated[0]
   })
-  return updated[0]
 }
