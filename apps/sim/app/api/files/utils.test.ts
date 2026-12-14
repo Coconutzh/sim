@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { createFileResponse, extractFilename, findLocalFile } from '@/app/api/files/utils'
+import {
+  createFileResponse,
+  extractFilename,
+  findLocalFile,
+  getContentType,
+} from '@/app/api/files/utils'
 
 describe('extractFilename', () => {
   describe('legitimate file paths', () => {
@@ -431,5 +436,50 @@ describe('findLocalFile - Path Traversal Security Tests', () => {
         }
       }
     )
+  })
+})
+
+describe('workspace media playback', () => {
+  function serve(range?: string, filename = 'clip.MP4') {
+    return createFileResponse({
+      buffer: Buffer.from('0123456789'),
+      contentType: getContentType(filename),
+      filename,
+      cacheControl: 'private, no-cache, must-revalidate',
+      range,
+    })
+  }
+  it.each([
+    ['clip.MP4', 'video/mp4'],
+    ['sound.mp3', 'audio/mpeg'],
+  ])('serves %s inline', (file, mime) => {
+    const res = serve(undefined, file)
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toBe(mime)
+    expect(res.headers.get('content-disposition')).toMatch(/^inline/)
+    expect(res.headers.get('accept-ranges')).toBe('bytes')
+  })
+  it.each([
+    ['bytes=0-1', '01', '0-1'],
+    ['bytes=7-', '789', '7-9'],
+    ['bytes=-3', '789', '7-9'],
+    ['bytes=8-20', '89', '8-9'],
+  ])('returns %s', async (range, data, span) => {
+    const res = serve(range)
+    expect(res.status).toBe(206)
+    expect(res.headers.get('content-range')).toBe(`bytes ${span}/10`)
+    expect(res.headers.get('content-length')).toBe(String(data.length))
+    expect(res.headers.get('cache-control')).toContain('private')
+    expect(await res.text()).toBe(data)
+  })
+  it.each(['bytes=10-', 'bytes=-0'])('rejects unsatisfiable %s', (range) => {
+    const res = serve(range)
+    expect(res.status).toBe(416)
+    expect(res.headers.get('content-range')).toBe('bytes */10')
+  })
+  it('keeps full responses for non-media, malformed and multipart ranges', async () => {
+    expect(serve('bytes=0-1', 'doc.pdf').status).toBe(200)
+    expect(serve('unknown').status).toBe(200)
+    expect(await serve('bytes=0-1,5-6').text()).toBe('0123456789')
   })
 })

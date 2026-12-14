@@ -162,11 +162,13 @@ export const GET = withRouteHandler(
 
       const userId = authResult.userId
 
+      // No validator is available here to satisfy If-Range.
+      const range = request.headers.has('if-range') ? null : request.headers.get('range')
       if (isUsingCloudStorage()) {
-        return await handleCloudProxy(cloudKey, userId, raw, request.signal)
+        return await handleCloudProxy(cloudKey, userId, raw, request.signal, range)
       }
 
-      return await handleLocalFile(cloudKey, userId, raw, request.signal)
+      return await handleLocalFile(cloudKey, userId, raw, request.signal, range)
     } catch (error) {
       logger.error('Error serving file:', error)
 
@@ -183,7 +185,8 @@ async function handleLocalFile(
   filename: string,
   userId: string,
   raw: boolean,
-  signal: AbortSignal | undefined
+  signal: AbortSignal | undefined,
+  range?: string | null
 ): Promise<NextResponse> {
   const ownerKey = `user:${userId}`
   try {
@@ -229,6 +232,7 @@ async function handleLocalFile(
       buffer: fileBuffer,
       contentType,
       filename: displayName,
+      range,
       cacheControl: contextParam === 'workspace' ? 'private, no-cache, must-revalidate' : undefined,
     })
   } catch (error) {
@@ -241,7 +245,8 @@ async function handleCloudProxy(
   cloudKey: string,
   userId: string,
   raw = false,
-  signal: AbortSignal | undefined = undefined
+  signal: AbortSignal | undefined = undefined,
+  range?: string | null
 ): Promise<NextResponse> {
   const ownerKey = `user:${userId}`
   try {
@@ -295,6 +300,7 @@ async function handleCloudProxy(
       buffer: fileBuffer,
       contentType,
       filename: displayName,
+      range,
       cacheControl: context === 'workspace' ? 'private, no-cache, must-revalidate' : undefined,
     })
   } catch (error) {

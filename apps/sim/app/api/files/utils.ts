@@ -20,6 +20,7 @@ export interface FileResponse {
   contentType: string
   filename: string
   cacheControl?: string
+  range?: string | null
 }
 
 export class FileNotFoundError extends Error {
@@ -36,6 +37,19 @@ export class InvalidRequestError extends Error {
   }
 }
 
+const mediaTypes = {
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  flac: 'audio/flac',
+  aac: 'audio/aac',
+}
+const inlineMedia = new Set(Object.values(mediaTypes))
+
 export const contentTypeMap: Record<string, string> = {
   txt: 'text/plain',
   csv: 'text/csv',
@@ -46,6 +60,7 @@ export const contentTypeMap: Record<string, string> = {
   css: 'text/css',
   js: 'application/javascript',
   ts: 'application/typescript',
+  ...mediaTypes,
   pdf: 'application/pdf',
   googleDoc: 'application/vnd.google-apps.document',
   doc: 'application/msword',
@@ -154,6 +169,7 @@ export async function findLocalFile(filename: string): Promise<string | null> {
 }
 
 const SAFE_INLINE_TYPES = new Set([
+  ...inlineMedia,
   'image/png',
   'image/jpeg',
   'image/jpg',
@@ -221,6 +237,30 @@ export function createFileResponse(file: FileResponse): NextResponse {
 
   if (contentType === 'image/svg+xml') {
     headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'; sandbox;"
+  }
+
+  // Browsers seek to the MP4 index and audio metadata using single byte ranges.
+  // Ignore malformed or multipart ranges and serve the complete representation.
+  if (disposition === 'inline' && inlineMedia.has(contentType)) {
+    const size = file.buffer.length
+    headers['Accept-Ranges'] = 'bytes'
+    headers['Content-Length'] = String(size)
+    const range = /^bytes=(\d*)-(\d*)$/i.exec(file.range?.trim() ?? '')
+    if (range && (range[1] || range[2])) {
+      const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]))
+      const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1
+      if (start >= size || end < start) {
+        headers['Content-Range'] = `bytes */${size}`
+        headers['Content-Length'] = '0'
+        return new NextResponse(null, { status: 416, headers })
+      }
+      headers['Content-Range'] = `bytes ${start}-${end}/${size}`
+      headers['Content-Length'] = String(end - start + 1)
+      return new NextResponse(file.buffer.subarray(start, end + 1) as BodyInit, {
+        status: 206,
+        headers,
+      })
+    }
   }
 
   return new NextResponse(file.buffer as BodyInit, { status: 200, headers })
