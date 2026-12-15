@@ -202,6 +202,67 @@ describe('generatePresentationForCanvasNode', () => {
     })
   })
 
+  const launch = {
+    userId: 'user-1',
+    organizationId: 'org-1',
+    workspaceId: 'workspace-1',
+    workflowId: 'workflow-1',
+    nodeId: 'ppt-node-1',
+    traceId: 'car-launch',
+    prompt: '车企发布会，引用文案与分镜，生成十页 PPT',
+    slideCount: 10,
+    slideCountMode: 'manual' as const,
+  }
+
+  function setupLaunch() {
+    mockLoadWorkflowFromNormalizedTables.mockResolvedValue({
+      blocks: {
+        'ppt-node-1': block({
+          id: 'ppt-node-1',
+          data: { contentVariant: 'presentation' },
+          subBlocks: { contentVariant: { id: 'contentVariant', value: 'presentation' } },
+        }),
+      },
+      edges: [],
+    })
+    mockReleaseCredits.mockResolvedValue(undefined)
+  }
+
+  it('charges six delivered slides once and retries a transient save after settlement', async () => {
+    setupLaunch()
+    const raw = successfulHermesRaw()
+    raw.output[0].output = raw.output[0].output.replace('"slideCount":3', '"slideCount":6')
+    mockCallHermesResponse.mockResolvedValueOnce({ id: 'launch', raw })
+    const failed = createUpdateChain()
+    failed.where.mockRejectedValueOnce(new Error('save interrupted'))
+    mockDbUpdate
+      .mockReturnValueOnce(createUpdateChain())
+      .mockReturnValueOnce(createUpdateChain())
+      .mockReturnValueOnce(failed)
+    const result = await generatePresentationForCanvasNode(launch)
+    expect(result.artifact.manifest.slideCount).toBe(6)
+    expect(mockReserveCredits).toHaveBeenCalledWith(expect.objectContaining({ credits: 60 }))
+    expect(mockSettleCredits).toHaveBeenCalledTimes(1)
+    expect(mockSettleCredits).toHaveBeenCalledWith(expect.objectContaining({ consumedCredits: 36 }))
+    expect(mockReleaseCredits).not.toHaveBeenCalled()
+    expect(mockCallHermesResponse).toHaveBeenCalledTimes(1)
+    expect(mockDbUpdate).toHaveBeenCalledTimes(5)
+  })
+
+  it.each(['timeout', 'cancelled'])(
+    'releases the original reservation once after Hermes %s',
+    async (reason) => {
+      setupLaunch()
+      mockCallHermesResponse.mockRejectedValueOnce(new Error(reason))
+      await expect(generatePresentationForCanvasNode(launch)).rejects.toThrow(reason)
+      expect(mockReleaseCredits).toHaveBeenCalledTimes(1)
+      expect(mockReleaseCredits.mock.calls[0][0].operationId).toBe(
+        mockReserveCredits.mock.calls[0][0].operationId
+      )
+      expect(mockSettleCredits).not.toHaveBeenCalled()
+    }
+  )
+
   it('tells Hermes to render referenced primary text as visible slide copy', async () => {
     mockLoadWorkflowFromNormalizedTables.mockResolvedValue({
       blocks: {

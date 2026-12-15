@@ -7,6 +7,8 @@ import { and, eq } from 'drizzle-orm'
 import { env } from '@/lib/core/config/env'
 import { ensureAbsoluteUrl, getSocketServerUrl } from '@/lib/core/utils/urls'
 import { resolveUserFileUrl, type UserFileLike } from '@/lib/core/utils/user-file'
+import { getMediaCreditQuote } from '@/lib/credits/media-pricing'
+import { releaseCredits, reserveCredits, settleCredits } from '@/lib/credits/wallet'
 import {
   callHermesResponse,
   type HermesChatCompletionResult,
@@ -14,8 +16,6 @@ import {
 } from '@/lib/hermes/client'
 import { buildHermesSessionId, buildHermesSessionKey } from '@/lib/hermes/sim-agent'
 import { buildSimPresentationHermesGuidance } from '@/lib/presentation/hermes-presentation-guidance'
-import { getMediaCreditQuote } from '@/lib/credits/media-pricing'
-import { releaseCredits, reserveCredits, settleCredits } from '@/lib/credits/wallet'
 import { normalizePresentationArtifact } from '@/lib/presentation/presentation-artifacts'
 import {
   type ContentReferenceRecord,
@@ -729,6 +729,7 @@ export async function generatePresentationForCanvasNode(params: {
     file: null,
   })
 
+  let settled = false
   try {
     await reserveCredits({
       userId: params.userId,
@@ -811,14 +812,22 @@ export async function generatePresentationForCanvasNode(params: {
       metadata: { actualSlideCount: actualSlides, pptxFileId: artifact.pptxFile.id },
     })
 
-    await updatePresentationNodeState({
-      workflowId: params.workflowId,
-      nodeId: params.nodeId,
-      status: 'complete',
-      artifact,
-      errorMessage: null,
-      file: artifact.pptxFile,
-    })
+    settled = true
+    // Retry only the idempotent canvas write. Never re-run Hermes or release settled credits.
+    const persist = () =>
+      updatePresentationNodeState({
+        workflowId: params.workflowId,
+        nodeId: params.nodeId,
+        status: 'complete',
+        artifact,
+        errorMessage: null,
+        file: artifact.pptxFile,
+      })
+    try {
+      await persist()
+    } catch {
+      await persist()
+    }
 
     return {
       answer: hermesResult.content || artifact.answer || 'PPT generated successfully.',
@@ -826,23 +835,25 @@ export async function generatePresentationForCanvasNode(params: {
       hermesResult,
     }
   } catch (error) {
-    await releaseCredits({
-      userId: params.userId,
-      operationId: creditOperationId,
-      capability: 'presentation',
-      modelId: 'gpt-image-2',
-      workspaceId: params.workspaceId,
-      workflowId: params.workflowId,
-      metadata: { nodeId: params.nodeId, error: toError(error).message },
-    }).catch((releaseError) => {
-      logger.error('Failed to release presentation credit reservation', {
+    if (!settled) {
+      await releaseCredits({
         userId: params.userId,
+        operationId: creditOperationId,
+        capability: 'presentation',
+        modelId: 'gpt-image-2',
         workspaceId: params.workspaceId,
         workflowId: params.workflowId,
-        nodeId: params.nodeId,
-        error: toError(releaseError).message,
+        metadata: { nodeId: params.nodeId, error: toError(error).message },
+      }).catch((releaseError) => {
+        logger.error('Failed to release presentation credit reservation', {
+          userId: params.userId,
+          workspaceId: params.workspaceId,
+          workflowId: params.workflowId,
+          nodeId: params.nodeId,
+          error: toError(releaseError).message,
+        })
       })
-    })
+    }
     const message = toError(error).message
     await updatePresentationNodeState({
       workflowId: params.workflowId,

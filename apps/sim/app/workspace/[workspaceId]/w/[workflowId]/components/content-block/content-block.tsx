@@ -218,6 +218,7 @@ import type { WorkflowBlockProps } from '@/app/workspace/[workspaceId]/w/[workfl
 import { useBlockVisual } from '@/app/workspace/[workspaceId]/w/[workflowId]/hooks'
 import { useBlockDimensions } from '@/app/workspace/[workspaceId]/w/[workflowId]/hooks/use-block-dimensions'
 import { getBlockConfigFromCatalog } from '@/blocks/catalog'
+import { isApiClientError } from '@/lib/api/client/errors'
 import { useGenerateContentCanvasPresentation } from '@/hooks/queries/content-canvas'
 import { useRebuildEditablePresentation } from '@/hooks/queries/editable-presentations'
 import { useCreateProductionShowcaseItem } from '@/hooks/queries/production-showcase-items'
@@ -3922,6 +3923,10 @@ export const ContentBlock = memo(function ContentBlock({
       }
       toast({ message: 'PPT 已生成并回写到当前节点。', duration: 2400 })
     } catch (error) {
+      if (isApiClientError(error) && error.status === 409) {
+        toast({ message: error.message, duration: 4200 })
+        return
+      }
       const message = error instanceof Error ? error.message : 'PPT 生成失败'
       setPresentationStatusValue('error')
       setPresentationErrorValue(message)

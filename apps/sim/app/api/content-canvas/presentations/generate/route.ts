@@ -22,7 +22,7 @@ export const runtime = 'nodejs'
 const logger = createLogger('ContentCanvasPresentationGenerateAPI')
 
 /** Coalesce retries on a node until the server has persisted the terminal status. */
-const active = new Map<string, Promise<NextResponse>>()
+const active = new Map<string, { signature: string; acknowledged: Promise<NextResponse> }>()
 
 function pending(nodeId: string) {
   return NextResponse.json(
@@ -80,10 +80,14 @@ export const POST = withRouteHandler(async (request: NextRequest) => {
   try {
     await assertWorkflowMutable(workflowId)
     const key = JSON.stringify([workflowId, nodeId])
+    const signature = JSON.stringify([auth.userId, prompt, slideCountMode, slideCount])
     const existing = active.get(key)
     if (existing) {
-      await existing
-      return pending(nodeId)
+      if (existing.signature !== signature) {
+        return jsonError('该节点已有 PPT 生成任务，本次请求未提交。请等待当前任务完成。', 409)
+      }
+      const response = await existing.acknowledged
+      return response.status === 202 ? pending(nodeId) : response.clone()
     }
     let ready!: () => void
     const reserved = new Promise<null>((resolve) => {
@@ -116,7 +120,7 @@ export const POST = withRouteHandler(async (request: NextRequest) => {
         { status: 200 }
       )
     })
-    active.set(key, acknowledged)
+    active.set(key, { signature, acknowledged })
     const completed = generation
       .catch((error: unknown) => {
         logger.error('PPT task failed', { workflowId, nodeId, error: toError(error).message })
@@ -126,7 +130,7 @@ export const POST = withRouteHandler(async (request: NextRequest) => {
       })
     const reply = await acknowledged
     if (reply.status === 202) after(() => completed)
-    return reply
+    return reply.clone()
   } catch (error) {
     const err = toError(error)
     const status = errorStatus(error)

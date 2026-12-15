@@ -4,6 +4,7 @@ import {
   ollamaUpstreamResponseSchema,
   providerModelsResponseSchema,
 } from '@/lib/api/contracts/providers'
+import { env } from '@/lib/core/config/env'
 import { getOllamaUrl } from '@/lib/core/utils/urls'
 import { withRouteHandler } from '@/lib/core/utils/with-route-handler'
 import { filterBlacklistedModels, isProviderBlacklisted } from '@/providers/utils'
@@ -29,6 +30,7 @@ export const GET = withRouteHandler(async (_request: NextRequest) => {
       headers: {
         'Content-Type': 'application/json',
       },
+      signal: AbortSignal.timeout(5000),
       next: { revalidate: 60 },
     })
 
@@ -52,6 +54,17 @@ export const GET = withRouteHandler(async (_request: NextRequest) => {
 
     return NextResponse.json(providerModelsResponseSchema.parse({ models }))
   } catch (error) {
+    if (
+      !env.OLLAMA_URL &&
+      error instanceof Error &&
+      error.cause &&
+      typeof error.cause === 'object' &&
+      'code' in error.cause &&
+      error.cause.code === 'ECONNREFUSED'
+    ) {
+      logger.debug('Optional local Ollama service is not running')
+      return NextResponse.json({ models: [] })
+    }
     logger.error('Failed to fetch Ollama models', {
       error: error instanceof Error ? error.message : 'Unknown error',
       host: OLLAMA_HOST,

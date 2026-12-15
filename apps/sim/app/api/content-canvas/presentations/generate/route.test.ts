@@ -160,7 +160,15 @@ describe('POST /api/content-canvas/presentations/generate', () => {
       })
     })
     const a = await POST(buildRequest(validBody()))
-    const b = await POST(buildRequest(validBody()))
+    await a.json()
+    const retry = buildRequest(validBody())
+    retry.headers.set('x-trace-id', 'trace-retry')
+    const b = await POST(retry)
+    for (const change of [{ prompt: '另一个项目' }, { slideCount: 10 }]) {
+      expect((await POST(buildRequest(validBody(change)))).status).toBe(409)
+    }
+    mockCheckSessionOrInternalAuth.mockResolvedValueOnce({ success: true, userId: 'user-2' })
+    expect((await POST(buildRequest(validBody()))).status).toBe(409)
     expect([a.status, b.status]).toEqual([202, 202])
     expect(await b.json()).toMatchObject({ presentationStatus: 'pending' })
     expect(mockGeneratePresentationForCanvasNode).toHaveBeenCalledTimes(1)
