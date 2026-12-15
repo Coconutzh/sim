@@ -3,6 +3,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ExecutionContext, StreamingContext } from '@/lib/copilot/request/types'
+import { isBlockEnabled } from '@/lib/product/tool-policy'
 
 const {
   mockEditWorkflowExecute,
@@ -160,7 +161,7 @@ describe('local workflow fallback', () => {
       operation_type: 'add',
       block_id: 'video-block-id',
       params: {
-        type: 'video_generator_v2',
+        type: isBlockEnabled('video_generator_v2') ? 'video_generator_v2' : 'video_generator',
         name: 'Video Generator ABC123',
         inputs: {
           provider: 'runway',

@@ -524,6 +524,117 @@ describe('runHermesCanvasTaskGateway', () => {
     })
   })
 
+  it('links a car launch brief, storyboard, key visual, video and deck before generating the visual', async () => {
+    const createdNodeMap = {
+      copy: 'copy-1',
+      board: 'board-1',
+      visual: 'visual-1',
+      film: 'film-1',
+      deck: 'deck-1',
+    }
+    for (const name of [
+      'canvas.apply_patch',
+      'canvas.verify_patch',
+      'canvas.generate_node_output',
+      'canvas.verify_patch',
+    ]) {
+      mockExecuteLocalAgentTool.mockResolvedValueOnce({
+        name,
+        success: true,
+        summary: name,
+        output:
+          name === 'canvas.apply_patch'
+            ? { createdNodeMap, machineSummary: { createdNodeMap } }
+            : { nodeId: 'visual-1', verifiedField: 'file' },
+      })
+    }
+    const links = [
+      ['board', 'copy', 'text_context'],
+      ['visual', 'board', 'text_context'],
+      ['film', 'visual', 'video_first_frame'],
+      ['deck', 'copy', 'text_context'],
+      ['deck', 'visual', 'image_reference'],
+    ]
+    const result = await runHermesCanvasTaskGateway({
+      auditId: 'launch',
+      body: hermesCanvasTaskRunBodySchema.parse({
+        operation: 'propose',
+        userId: 'user-1',
+        workspaceId: 'workspace-1',
+        workflowId: 'workflow-1',
+        chatId: 'chat-1',
+        queryType: 'summary',
+        message: '车企发布会，创建文案、分镜、主视觉、视频和演示文稿，先生成主视觉。',
+        selectedNodeIds: ['selected-car'],
+        task: {
+          taskType: 'batch',
+          risk: 'medium',
+          nodes: [
+            {
+              clientNodeId: 'copy',
+              kind: 'text',
+              title: '文案',
+              content: { textHtml: '<p>新车发布</p>' },
+            },
+            {
+              clientNodeId: 'board',
+              kind: 'text',
+              title: '分镜',
+              content: { textHtml: '<p>车灯亮起，切全景</p>' },
+            },
+            {
+              clientNodeId: 'visual',
+              kind: 'image',
+              title: '主视觉',
+              content: { imagePrompt: '展台全景' },
+            },
+            {
+              clientNodeId: 'film',
+              kind: 'video',
+              title: '视频',
+              content: { videoPrompt: '镜头缓慢推进' },
+            },
+            {
+              clientNodeId: 'deck',
+              kind: 'presentation',
+              title: '新品发布',
+              content: {
+                presentationPrompt: '仅使用文案已知信息',
+                presentationSlideCountMode: 'manual',
+                presentationSlideCount: 10,
+              },
+            },
+          ],
+          references: links.map(([consumer, source, role]) => ({
+            consumer: { type: 'created_node', clientNodeId: consumer },
+            source: { type: 'created_node', clientNodeId: source },
+            role,
+          })),
+          generation: {
+            outputType: 'image',
+            targets: [{ type: 'created_node', clientNodeId: 'visual' }],
+            prompt: '展台全景',
+          },
+        },
+      }),
+    })
+    expect(result.success, JSON.stringify(result)).toBe(true)
+    expect(result.generatedNodeIds).toEqual(['visual-1'])
+    expect(mockExecuteLocalAgentTool).toHaveBeenCalledTimes(4)
+    const operations = mockExecuteLocalAgentTool.mock.calls[0][1].input.patch.operations
+    expect(operations.filter((op: { type: string }) => op.type === 'create_node')).toHaveLength(5)
+    for (const [consumerNodeId, sourceNodeId, role] of links) {
+      expect(operations).toContainEqual(
+        expect.objectContaining({
+          type: 'add_content_reference',
+          consumerNodeId,
+          sourceNodeId,
+          role,
+        })
+      )
+    }
+  })
+
   it('executes complex non-destructive batch tasks with references, layout, and generation', async () => {
     mockExecuteLocalAgentTool
       .mockResolvedValueOnce({
